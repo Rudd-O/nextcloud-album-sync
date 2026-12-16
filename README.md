@@ -92,13 +92,17 @@ Prebuilt binaries for all platforms are attached to every
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
 
-**Windows x64:** download the `.exe` and double-click it. It is
+### Windows x64
+
+Download the `.exe` and double-click it. It is
 self-contained (TLS via the Windows schannel API, OpenGL loaded at
 runtime); the only prerequisite is a graphics driver. The binary is not
 code-signed, so SmartScreen may show a warning — choose *More info* →
 *Run anyway*.
 
-**Linux x64:** download the binary, make it executable and run it:
+### Linux x64
+
+Download the binary, make it executable and run it:
 
 ```sh
 chmod +x nextcloud-album-sync-*-linux-x86_64
@@ -109,7 +113,9 @@ The Linux binary is dynamically linked against the system OpenSSL and
 glibc (built on Ubuntu 24.04 / glibc 2.39), so any recent mainstream
 distribution works; it runs under both X11 and Wayland.
 
-**macOS (Apple Silicon or Intel):** download the binary for your Mac
+### Mac OS (Apple Silicon or Intel)
+
+Download the binary for your Mac
 (`-macos-arm64` on any Apple-Silicon Mac, `-macos-x86_64` on Intel), make
 it executable and run it:
 
@@ -137,7 +143,9 @@ and bypassing Apple's nagware — so the binaries ship unsigned and
 un-notarized, deliberately. There is no `.app` bundle and no icon; it is a
 plain executable.
 
-**Android (arm64):** download the `.apk` and sideload it — open it with
+### Android (arm64)
+
+Download the `.apk` and sideload it — open it with
 your phone's file manager or via `adb install`; Android will ask you to
 allow installing outside the store (the usual "unknown sources"
 confirmation). The app is not on any store and is signed with a
@@ -160,7 +168,7 @@ app).
 Either way the app opens a single window — the share-link and target-folder
 steps are described under *Using it* below.
 
-## Building from source
+### Building from source
 
 Building from source — all platforms, including the Android APK — the test
 suite, and the code structure: see **[Developer.md](Developer.md)**.
