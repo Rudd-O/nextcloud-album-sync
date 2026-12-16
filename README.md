@@ -1,6 +1,6 @@
 # Nextcloud Album Sync
 
-A single-window desktop application (Windows / Linux) that performs **one-way
+A self-contained application (Windows / Linux) that performs **one-way
 incremental synchronization** of a [Nextcloud Memories](https://memories.gallery/)
 album — shared to you as a public hyperlink — from the remote server to a
 folder on your computer.
