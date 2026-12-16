@@ -5,6 +5,12 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Docs: `Android.md` — remote on-device testing guide for the Android app on
+the Waydroid VM `android-app-tester`: bombshell/qrexec semantics, screen
+capture and synthetic input, APK transfer, install/launch via the waydroid
+CLI, and a condensed reference of the Waydroid template setup; wired into
+`AGENTS.md` (document map + a testing procedure).
+
 Android: the app is rebuilt as a native Kotlin + Jetpack Compose
 (Material 3) application — the Gradle/AGP project under `android/` —
 replacing the unreleased egui/Rust-on-Android experiment: a native

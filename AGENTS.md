@@ -30,6 +30,10 @@ system CA store (see `Developer.md`).
   the prebuilt binaries, usage).
 - `Developer.md` — developer documentation: building from source (all
   platforms, including the Android APK), tests, code structure.
+- `Android.md` — remote on-device testing of the Android app on the Waydroid
+  VM `android-app-tester`: bombshell/qrexec semantics, screen capture and
+  synthetic input, APK transfer, install and launch, plus a condensed
+  reference of the Waydroid template setup.
 - `CHANGES.md` — the change log (procedure below).
 - `.github/workflows/release.yml` — the release pipeline (tag-triggered;
   procedure below).
@@ -116,6 +120,17 @@ Generally you will be using the following loop:
 7. Check no temporary or throwaway code is about to be checked in.
 8. Add a `CHANGES.md` entry under `## Unreleased` (see below).
 9. Commit when the work you've been tackling is done.
+
+### Testing the Android app on a device
+
+End-to-end verification of the Android app happens on the remote Waydroid VM,
+not on a local emulator. Follow `Android.md`: transfer the APK with
+`bombshell-client`, install and launch it with the `waydroid` CLI (both
+silent on success), observe with X11 screen captures of the wlroots window,
+and drive it with synthetic taps and typed text. The JVM unit tests
+(`cd android && ./gradlew testDebugUnitTest`) remain the pre-commit gate;
+on-device runs are for behaviour the unit tests cannot cover (SAF picker,
+Compose rendering, real network stacks).
 
 ### Releasing
 
