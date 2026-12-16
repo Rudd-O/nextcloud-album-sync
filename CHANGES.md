@@ -12,6 +12,11 @@ expectations*, *Android expectations*).
 Docs: the release procedure checks feature parity across the four
 editions (Windows / Linux / macOS / Android) before tagging.
 
+Docs: `Android.md` — root cause of the test VM's missing system UI:
+`waydroid app launch`/`app intent` write an immersive `policy_control`
+setting; `waydroid show-full-ui` resets it; chrome-faithful runs launch
+apps via UI taps.
+
 Android: the error log is a bounded, scrollable list of every error
 instead of the last five plus a "+N more" line.
 

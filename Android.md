@@ -114,25 +114,31 @@ the Android screen one-to-one; tap coordinates below are in those pixels.
   the activity never finishes, so system back cannot be exercised here at
   all. Verify back behaviour from the code (no `BackHandler`: the default
   activity finish applies) or on a real device.
-- **The display stack lies; trust it little**: Waydroid exposes each
-  Android activity as its own Wayland surface (`app_id`
-  `waydroid.<package>`) and sway's tiling layout arranges them side by
-  side — that is the "apps opening all side by side" look; unfocused
-  surfaces linger as stale columns. Make it behave like a device with
-  `swaymsg for_window "[app_id=\"^waydroid.\"] fullscreen enable"` plus
-  the same command without `for_window` to fix the current surfaces
-  (`SWAYSOCK` from `/run/user/1000/sway-ipc*.sock`). Even fullscreen, the
-  surfaces carry no status bar, nav glyphs render partially, and taps on
-  them — sometimes even `waydroid app launch` — have no effect: frozen
-  surface compositing on the wlroots X11 backend. A clean boot does show
-  the real thing (Lineage home, status bar, notification shade,
-  three-button nav), so the missing chrome is a compositor artifact, not
-  the image and not the app. System back/home therefore cannot be
-  verified on this VM; verify from the code (no `BackHandler`: the
-  default activity finish applies) or on a real device.
-  `waydroid app list` enumerates LAUNCHER-category apps only, so a
-  missing launcher entry there proves nothing. Leave an app with
-  `waydroid app launch <package>`; reset the guest with
+- **`waydroid app launch` and `waydroid app intent` hide the system UI
+  by design**: both write the Android secure setting `policy_control` —
+  `immersive.status=*` (status bar gone) or `immersive.full=*` (status
+  and nav gone) when `persist.waydroid.multi_windows` is true —
+  globally and persistently until reset
+  (`/usr/lib/waydroid/tools/actions/app_manager.py`). The
+  multi-window property also exposes each activity as its own Wayland
+  surface (`app_id waydroid.<package>`), which sway's tiling layout
+  arranges side by side; `swaymsg for_window "[app_id=\"^waydroid.\"]
+  fullscreen enable"` (plus the same command without `for_window` for
+  existing surfaces, `SWAYSOCK` from `/run/user/1000/sway-ipc*.sock`)
+  stacks them fullscreen instead. A clean boot carries no policy, so
+  the chrome is alive until the first CLI launch: manual opens keep it,
+  CLI opens kill it, and taps on the "missing" nav buttons did nothing
+  because the buttons were gone.
+- **Reset without reboot**: `waydroid show-full-ui` writes
+  `policy_control=null*` and expands/collapses the status bar; the
+  three-button nav and the shade return (verified on 2026-12-16). For
+  chrome-faithful runs launch apps by tapping the UI, never via the
+  CLI; CLI launches stay fine for sync-function tests where the bars do
+  not matter. Verified end to end: `show-full-ui`, tap the app icon in
+  the drawer — chrome present with our app foregrounded — then the
+  real back button exits to the launcher with chrome still present. `waydroid app list` enumerates LAUNCHER-category apps
+  only, so a missing launcher entry there proves nothing. Leave an app
+  with `waydroid app launch <package>`; reset the guest with
   `waydroid session stop` and `start`.
 - Android-side input layout, if a different physical layout is ever needed:
   Settings → Languages & input → Physical keyboard → `wayland_keyboard`, add
