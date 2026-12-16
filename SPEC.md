@@ -1,0 +1,60 @@
+# Nextcloud album sync: specification
+
+This application is a single-window desktop cross-platform (Windows / Linux) application.
+
+The goal of the application is to facilitate the one-way *incremental* synchronization
+of a Nextcloud Memories album (shared to the user as a hyperlink) from the remote server
+to the user's computer (in a folder).
+
+The app should be shippable as a Rust compiled binary that will run on Linux x64 when
+compiled for that architecture, or a Rust compiled EXE that will run on Windows x64
+when compiled for that architecture.  It should be possible to cross-compile the binary
+on Linux to target Windows so I can ship test binaries to my users.
+
+## Sync screen 
+
+The sync screen is the only screen in the application.  Upon startup, when it appears,
+the user is prompted with two fields to enter:
+
+1. Paste the Nextcloud share link (text field).
+2. Select target folder for synchronization (button that pops up a directory selection dialog).
+
+The button "Synchronize" appears below.
+
+When the button is pushed, the button is hidden and then synchronization begins
+(see *Synchronization* below), and a progress bar appears where the button was, indicating
+the progress of the synchronization, with a label within / below that indicates the
+already-done / total byte count, and the already-done / total file count.
+
+As errors occur, they must be logged in a text box below the progress bar (this should
+only appear when an error took place).
+
+When synchronization finishes, the progress bar must show 100% and indicate clearly
+that the download finished (e.g. stop animating).
+
+Synchronization can be canceled by simply closing the application, upon which it must
+interrupt all tasks and exit cleanly.
+
+## Synchronization
+
+The synchronization process is straightforward:
+
+* List all files of the album by file name, and sizes.
+* List all local files in the user's selected directory, and sizes.
+
+Once the listing is complete, for every mismatch between local and remote file name + size,
+a download is started (at byte 0, we do not resume downloads), and the file is saved locally
+with the remote file name.  As the download proceeds, the progress must be updated with how
+many files have been successfully downloaded, how many bytes are used locally, how many bytes
+and files the album contains, and with that it's easy to deduce how many files are still to
+be synced and how many bytes must be downloaded.
+
+Caveat: file names to be used on the local host must be made compatible with FAT32 / NTFS / ext4
+so clients don't experience errors attempting to open invalid file names.
+
+Reasonable timeouts for each network request need to be in place (e.g. if no data is seen in
+30 seconds during a listing or download request, then that request should time out and the
+app should move on).
+
+Sync *download* errors are not fatal, and they should not interrupt the whole download process,
+but file listing and info gathering requests should be fatal (and logged as per the previous section).
