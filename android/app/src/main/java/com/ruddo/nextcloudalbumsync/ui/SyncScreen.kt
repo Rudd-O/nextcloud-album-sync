@@ -152,10 +152,17 @@ fun SyncScreen(
 private fun ProgressSection(state: UiState, snap: ProgressSnapshot) {
     val total = snap.totalBytes
     val live = snap.doneBytes + snap.inflightBytes
+    // Progress fraction: bytes when the server reported sizes, else file
+    // counts (the desktop fallback); an empty album counts as done.
+    val fraction = when {
+        total > 0 -> live.toFloat() / total
+        snap.totalFiles > 0 -> snap.doneFiles.toFloat() / snap.totalFiles
+        else -> 1f
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (total > 0 && snap.phase == Phase.Downloading) {
+        if (snap.phase == Phase.Downloading) {
             LinearProgressIndicator(
-                progress = { (live.toFloat() / total).coerceIn(0f, 1f) },
+                progress = { fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
@@ -163,8 +170,12 @@ private fun ProgressSection(state: UiState, snap: ProgressSnapshot) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         val body = MaterialTheme.typography.bodyMedium
-        Text("${snap.doneFiles} of ${snap.totalFiles} files", style = body)
-        Text("${Format.bytes(live)} of ${Format.bytes(total)}", style = body)
+        if (snap.phase == Phase.Listing) {
+            Text("Listing album files…", style = body)
+        } else {
+            Text("${snap.doneFiles} of ${snap.totalFiles} files", style = body)
+            Text("${Format.bytes(live)} of ${Format.bytes(total)}", style = body)
+        }
         if (state.busy) {
             val rateEta = buildString {
                 append("${Format.bytes(state.rateBps.toLong())}/s")
