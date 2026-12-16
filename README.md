@@ -30,7 +30,7 @@ want the photos and videos to be downloaded to.
 
 ## How it works
 
-After downloading the app (from the Releases page), you can run the app.
+After downloading the app (from the [Releases page](https://github.com/Rudd-O/nextcloud-album-sync/releases) — see *Downloading and running* below), you can run the app.
 A window pops up.  You can then:
 
 1. **Paste** the Memories album share link
@@ -77,6 +77,37 @@ Additional guarantees:
   process exits.
 * **Incremental** — re-running the sync only fetches files that are missing
   or whose size changed.
+
+## Downloading and running
+
+Prebuilt binaries for both platforms are attached to every
+[Release](https://github.com/Rudd-O/nextcloud-album-sync/releases):
+
+* `nextcloud-album-sync-<version>-linux-x86_64` — Linux x64
+* `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
+
+There is nothing to install — download the asset for your platform and run
+it.
+
+**Windows x64:** download the `.exe` and double-click it. It is
+self-contained (TLS via the Windows schannel API, OpenGL loaded at
+runtime); the only prerequisite is a graphics driver. The binary is not
+code-signed, so SmartScreen may show a warning — choose *More info* →
+*Run anyway*.
+
+**Linux x64:** download the binary, make it executable and run it:
+
+```sh
+chmod +x nextcloud-album-sync-*-linux-x86_64
+./nextcloud-album-sync-*-linux-x86_64
+```
+
+The Linux binary is dynamically linked against the system OpenSSL and
+glibc (built on Ubuntu 24.04 / glibc 2.39), so any recent mainstream
+distribution works; it runs under both X11 and Wayland.
+
+Either way the app opens a single window — the share-link and target-folder
+steps are described under *Using it* below.
 
 ## Building
 
@@ -135,7 +166,7 @@ for whichever Rust host target you use.
    ```powershell
    cargo build --release
    # -> target\release\nextcloud-album-sync.exe
-   cargo test   # optional: 65 tests, including the mock-server suite
+   cargo test   # optional: 69 tests, including the mock-server suite
    ```
 
 **Option 2 — GNU toolchain (no Visual Studio at all)**
