@@ -308,15 +308,11 @@ impl SyncApp {
             }
             Phase::Downloading => {
                 let fraction = progress_fraction(&snap);
-                // Percentage *and* transfer rate inside the bar.
+                // Percentage, transfer rate and ETA inside the bar.
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .animate(fraction < 1.0)
-                        .text(format!(
-                            "{:.0}% · {}",
-                            fraction * 100.0,
-                            fmt_rate(self.rate.current())
-                        )),
+                        .text(progress_bar_text(fraction, self.rate.current(), &snap)),
                 );
                 ui.label(downloading_label(&snap));
             }
@@ -464,6 +460,46 @@ fn fmt_rate(bytes_per_sec: f64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Text drawn inside the progress bar: percentage, transfer rate, and —
+/// once a positive rate has been measured and bytes remain — the ETA.
+fn progress_bar_text(fraction: f32, rate: f64, snap: &ProgressSnapshot) -> String {
+    let mut text = format!("{:.0}% · {}", fraction * 100.0, fmt_rate(rate));
+    // A zero ETA (everything already received) is not worth showing.
+    if let Some(eta) = eta_secs(snap, rate).filter(|eta| *eta > 0.0) {
+        text += &format!(" · ETA {}", fmt_eta(eta));
+    }
+    text
+}
+
+/// Estimated seconds until the remaining bytes arrive at the current rate,
+/// when that can be estimated at all: the server must have reported sizes,
+/// and the rate must be finite and positive (an EMA that has not yet seen
+/// traffic is 0 and cannot project anything).
+fn eta_secs(snap: &ProgressSnapshot, rate: f64) -> Option<f64> {
+    if snap.total_bytes == 0 || !rate.is_finite() || rate <= 0.0 {
+        return None;
+    }
+    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
+    let remaining = snap.total_bytes.saturating_sub(live);
+    Some(remaining as f64 / rate)
+}
+
+/// Human-readable ETA: `45s`, `12m30s`, `1h05m`.
+fn fmt_eta(total_secs: f64) -> String {
+    if !total_secs.is_finite() || total_secs <= 0.0 {
+        return "0s".to_string();
+    }
+    let secs = total_secs.round() as u64;
+    let (hours, minutes, secs) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    if hours > 0 {
+        format!("{hours}h{minutes:02}m")
+    } else if minutes > 0 {
+        format!("{minutes}m{secs:02}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
 /// Human-readable byte count.
 fn fmt_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -599,5 +635,72 @@ mod tests {
         assert_eq!(fmt_rate(1024.0), "1.0 KiB/s");
         assert_eq!(fmt_rate(12.5 * 1024.0 * 1024.0), "12.5 MiB/s");
         assert_eq!(fmt_rate(f64::NAN), "0 B/s");
+    }
+
+    #[test]
+    fn eta_formatting() {
+        assert_eq!(fmt_eta(0.0), "0s");
+        assert_eq!(fmt_eta(0.4), "0s"); // rounds down
+        assert_eq!(fmt_eta(45.0), "45s");
+        assert_eq!(fmt_eta(59.6), "1m00s"); // rounds up to a minute
+        assert_eq!(fmt_eta(12.0 * 60.0 + 30.0), "12m30s");
+        assert_eq!(fmt_eta(3600.0), "1h00m");
+        assert_eq!(fmt_eta(3600.0 + 5.0 * 60.0), "1h05m");
+        assert_eq!(fmt_eta(25.0 * 3600.0 + 61.0), "25h01m");
+        assert_eq!(fmt_eta(f64::NAN), "0s");
+        assert_eq!(fmt_eta(f64::INFINITY), "0s");
+    }
+
+    #[test]
+    fn eta_secs_guards_and_math() {
+        let snap = ProgressSnapshot {
+            phase: Phase::Downloading,
+            total_files: 10,
+            total_bytes: 1000,
+            done_files: 4,
+            done_bytes: 400,
+            inflight_bytes: 100,
+            errors: vec![],
+        };
+        // 500 bytes remaining at 100 B/s -> 5 s.
+        assert_eq!(eta_secs(&snap, 100.0), Some(5.0));
+        // In-flight bytes count as received when computing the remainder.
+        let mut snap = snap;
+        snap.inflight_bytes = 500;
+        assert_eq!(eta_secs(&snap, 100.0), Some(1.0));
+        snap.inflight_bytes = 0;
+        // No sizes reported -> nothing to project.
+        snap.total_bytes = 0;
+        assert_eq!(eta_secs(&snap, 100.0), None);
+        snap.total_bytes = 1000;
+        // No measurable rate yet -> nothing to project.
+        assert_eq!(eta_secs(&snap, 0.0), None);
+        assert_eq!(eta_secs(&snap, f64::NAN), None);
+        assert_eq!(eta_secs(&snap, f64::INFINITY), None);
+    }
+
+    #[test]
+    fn progress_bar_text_composition() {
+        let snap = ProgressSnapshot {
+            phase: Phase::Downloading,
+            total_files: 10,
+            total_bytes: 1000,
+            done_files: 4,
+            done_bytes: 400,
+            inflight_bytes: 100,
+            errors: vec![],
+        };
+        // 50% at 100 B/s with 500 B to go -> ETA 5 s.
+        assert_eq!(
+            progress_bar_text(0.5, 100.0, &snap),
+            "50% · 100.0 B/s · ETA 5s"
+        );
+        // Before any rate is measured there is no ETA yet.
+        assert_eq!(progress_bar_text(0.5, 0.0, &snap), "50% · 0 B/s");
+        // Nothing left to wait for: no ETA.
+        let mut done = snap;
+        done.done_bytes = 900;
+        done.inflight_bytes = 100;
+        assert_eq!(progress_bar_text(1.0, 100.0, &done), "100% · 100.0 B/s");
     }
 }

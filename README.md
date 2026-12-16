@@ -69,7 +69,8 @@ Additional guarantees:
   in-flight downloads (done + in-flight), not just completed files, so a
   1 GB video shows continuous motion instead of a frozen bar; the UI
   repaints at ~7 Hz while syncing and shows a smoothed transfer rate
-  (2 s exponential moving average, e.g. `78.4 MiB/s`) inside the bar.
+  (2 s exponential moving average) and an ETA (remaining bytes ÷ current
+  rate) inside the bar, e.g. `34% · 78.4 MiB/s · ETA 4m10s`.
 * **Clean shutdown** — closing the window interrupts all in-flight downloads
   immediately (partial `.part` temp files are removed; completed files are
   renamed atomically, so no half-written files are ever left behind) and the

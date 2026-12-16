@@ -32,6 +32,15 @@ When the button is pushed, the button is hidden and then synchronization begins
 the progress of the synchronization, with a label within / below that indicates the
 already-done / total byte count, and the already-done / total file count.
 
+The byte count behind the bar counts bytes already present locally *and* bytes
+in flight (received by an unfinished download), so the bar moves continuously
+during large downloads instead of freezing until a file completes. Inside the
+bar the app shows the percentage, a smoothed transfer rate (2-second
+exponential moving average over received bytes), and an ETA — remaining bytes
+divided by the current rate — once a positive rate has been measured and bytes
+remain, e.g. `50% · 78.4 MiB/s · ETA 12m30s`. While synchronizing, the UI
+repaints several times per second so these values stay live.
+
 As errors occur, they must be logged in a text box below the progress bar (this should
 only appear when an error took place).
 
