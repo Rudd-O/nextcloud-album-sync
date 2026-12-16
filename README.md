@@ -166,7 +166,7 @@ for whichever Rust host target you use.
    ```powershell
    cargo build --release
    # -> target\release\nextcloud-album-sync.exe
-   cargo test   # optional: 69 tests, including the mock-server suite
+   cargo test   # optional
    ```
 
 **Option 2 — GNU toolchain (no Visual Studio at all)**
