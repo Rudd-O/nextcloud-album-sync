@@ -1,9 +1,8 @@
 //! Nextcloud Album Sync — desktop entry point.
 //!
 //! The app itself (the egui front-end and the shutdown handling) lives in
-//! the library's `ui` module — the same code runs on Android, where the
-//! NativeActivity loads the lib's cdylib and calls `android_main` (see
-//! src/ui.rs, android/AndroidManifest.xml and scripts/build-android.sh).
+//! the library's `ui` module; the Android app is a separate pure-Kotlin
+//! Gradle project under `android/` (see Developer.md).
 
 // Hide the console window on Windows (GUI app, no console needed).
 #![cfg_attr(windows, windows_subsystem = "windows")]

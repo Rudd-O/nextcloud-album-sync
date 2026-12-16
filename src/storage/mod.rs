@@ -1,10 +1,9 @@
 //! Where the sync writes: the file-system abstraction shared by the sync
 //! engine and the local scan.
 //!
-//! Desktop runs on native paths ([`NativeFs`]); Android runs on the Storage
-//! Access Framework tree the user picked with the system folder picker
-//! ([`saf::SafFileSystem`], cfg(android)), so the app needs no storage
-//! permission at all.
+//! Desktop runs on native paths ([`NativeFs`]). (The Android app used to
+//! drive a SAF tree through this trait from Rust; it is now a separate
+//! pure-Kotlin app under `android/` with its own storage layer.)
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -12,8 +11,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 pub mod native;
-#[cfg(target_os = "android")]
-pub mod saf;
 
 pub use native::NativeFs;
 
@@ -27,10 +24,10 @@ pub type CreateFuture<'a> =
 
 /// A sync target: somewhere the album is synchronized into.
 ///
-/// The engine and the local scan talk only through this trait, so the same
-/// core runs over a native folder (desktop) or a SAF tree (Android). Only
-/// [`FileSystem::create`] is async — it returns the writer the download
-/// streams into; the other operations are short calls.
+/// The engine and the local scan talk only through this trait, so the core
+/// does not care whether the target is a native folder or something else.
+/// Only [`FileSystem::create`] is async — it returns the writer the
+/// download streams into; the other operations are short calls.
 pub trait FileSystem: Send + Sync {
     /// Human-readable description of the target, for the UI.
     fn describe(&self) -> String;

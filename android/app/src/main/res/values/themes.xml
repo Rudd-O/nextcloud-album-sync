@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Platform theme matching the Compose light color scheme; the
+         values-night variant matches the dark one. Compose draws the
+         actual UI (NextcloudAlbumSyncTheme follows isSystemInDarkTheme). -->
+    <style name="Theme.NextcloudAlbumSync" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

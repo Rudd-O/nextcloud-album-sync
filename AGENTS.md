@@ -8,19 +8,20 @@ and literal** — state what is, without marketing language.
 
 ## The project
 
-A single-window Rust application (Linux / Windows / macOS / Android) that performs
-one-way *incremental* synchronization of a Nextcloud Memories album
-(shared to the user as a public hyperlink) into a local folder: it lists
-the album and the target folder by name + size, downloads only the
-mismatches (from byte 0, no resume), saves them under FAT32 / NTFS /
-ext4-safe names, and shows live progress, transfer rate and ETA while it
-runs. On Android the target folder is a Storage Access Framework tree
-picked through the system picker — the app requests no storage permissions
-at all — and the UI uses a Material Design 3 dark palette. Built with egui
-(`eframe`, glow backend). Desktop TLS via
+A single-window cross-platform application that performs one-way
+*incremental* synchronization of a Nextcloud Memories album (shared to the
+user as a public hyperlink) into a local folder: it lists the album and
+the target folder by name + size, downloads only the mismatches (from byte
+0, no resume), saves them under FAT32 / NTFS / ext4-safe names, and shows
+live progress, transfer rate and ETA while it runs. Desktop (Linux /
+Windows / macOS) is a Rust app built with egui (`eframe`, glow backend);
+Android is a separate native app — pure Kotlin + Jetpack Compose
+(Material 3), the Gradle/AGP project under `android/` — whose target
+folder is a Storage Access Framework tree picked through the system
+picker, so it requests no storage permissions at all. Desktop TLS via
 `native-tls` (schannel on Windows, OpenSSL on Linux), so a Windows build
-needs only a linker, no OpenSSL; Android uses `rustls` with roots read
-from the Android system CA store (see `Developer.md`).
+needs only a linker, no OpenSSL; the Android app uses OkHttp against the
+system CA store (see `Developer.md`).
 
 ## Document map
 
@@ -34,6 +35,8 @@ from the Android system CA store (see `Developer.md`).
   procedure below).
 - `.github/workflows/test.yml` — `cargo test` on pushes to `master` and
   on pull requests.
+- `.github/workflows/android.yml` — the Gradle unit tests + debug build of
+  the Android app, on pushes/PRs touching `android/`.
 - `LICENSE` — the project's license: GNU GPL version 3, or any later
   version (`license = "GPL-3.0-or-later"` in `Cargo.toml`).
 
@@ -42,31 +45,33 @@ from the Android system CA store (see `Developer.md`).
 - `src/lib.rs` + `src/ui.rs` — the library: the UI-free core
   (`sanitize` — FAT32 / NTFS / ext4-safe file names, `memories` —
   share-link parsing + the public Memories album API client, `storage` —
-  the `FileSystem` trait for the target folder: `native` plain file I/O
-  and, Android-only, `saf` over the Storage Access Framework via JNI,
+  the `FileSystem` trait for the target folder (`native` plain file I/O),
   `sync` — incremental plan, engine, progress counters, cancellation,
-  `local` — target-folder scanning on top of `storage`, `theme` — the
-  Android-only Material Design 3 palette) plus the `ui` module (the
-  single sync screen, egui) and the app entry points (`run_app`;
-  `android_main` for the Android cdylib). The front end lives in the
-  library crate because the Android build packages the lib's cdylib.
+  `local` — target-folder scanning on top of `storage`) plus the `ui`
+  module (the single sync screen, egui) and the desktop entry point
+  (`run_app`). The front end lives in the library crate — a leftover of
+  the former Rust-on-Android design; its pure helpers are unit-tested
+  with the lib.
 - `src/main.rs` — the thin desktop entry point.
 - `tests/integration.rs` — end-to-end sync tests against a mock Memories
   server; no network access needed.
-- `android/AndroidManifest.xml`, `scripts/setup-android.sh`,
-  `scripts/build-android.sh` — the Android APK build (see `Developer.md`).
-- `android/java/com/ruddo/nextcloudalbumsync/` — the Java helpers the APK
-  packages: `Safer` (SAF document operations), `PickerActivity` (the
-  system folder picker + persistable URI grant), `NativePicker` (the JNI
-  callback); compiled with ECJ + `d8` by `scripts/build-android.sh`.
+- `android/` — the Android app: pure Kotlin + Jetpack Compose
+  (Gradle/AGP project — `MainActivity` + the SAF folder picker, `data/`
+  the API client + share-link parsing, `storage/` the SAF sync target,
+  `sync/` the ported engine, `ui/` the Compose screen; JVM unit tests
+  under `app/src/test/`). The Rust core is desktop-only.
+- `scripts/setup-android.sh`, `scripts/build-android.sh` — the Android
+  SDK setup and the APK build (Gradle + zipalign + apksigner); see
+  `Developer.md`.
 
 ## Standards
 
 - The core modules (`memories`, `storage`, `sync`, `sanitize`, `local`)
   stay UI-free and testable without a display; the egui front end
-  (`src/ui.rs`) lives in the library crate because the Android build
-  packages the lib's cdylib, and the desktop binary is a thin wrapper
-  around it.
+  (`src/ui.rs`) lives in the library crate (historical: the Android
+  cdylib) and the desktop binary is a thin wrapper around it. The
+  Kotlin app ports the core behaviour 1:1 and must keep its JVM tests
+  green (`cd android && ./gradlew testDebugUnitTest`).
 - Progress state is atomic (`SyncProgress`) so the UI thread never blocks
   on the sync worker; in-flight bytes are tracked per download with an
   RAII guard.
@@ -98,10 +103,11 @@ Generally you will be using the following loop:
 1. `cargo test` — the full suite (unit + mock-server integration).
 2. `cargo clippy --all-targets` — keep it warning-free.
 3. Build what you touched: `cargo build --release`, and — when build,
-   TLS or linker-affecting code changes — the other targets too:
-   `cargo build --release --target x86_64-pc-windows-gnu` and
-   `./scripts/build-android.sh` (the APK; needs `scripts/setup-android.sh`
-   once).
+   TLS or linker-affecting code changes — the other desktop targets too:
+   `cargo build --release --target x86_64-pc-windows-gnu`. For the
+   Android app: `cd android && ./gradlew testDebugUnitTest
+   assembleDebug` (needs a JDK 17+; `./scripts/build-android.sh` builds
+   the signed release APK).
 4. Check specification `SPEC.md` for correctness and update.
 5. Check user documentation for correctness and update.
 6. Check no production credentials or private data is about to be
@@ -124,16 +130,19 @@ Generally you will be using the following loop:
 5. Push to origin `master` and the tags. Pushing the tag triggers
    `.github/workflows/release.yml`, which builds the Linux (native),
    Windows (cross-compiled), macOS (native, Apple Silicon + Intel) and
-   Android (arm64 APK) release binaries and attaches them — as
+   Android (universal APK) release binaries and attaches them — as
    `nextcloud-album-sync-<version>-linux-x86_64`,
    `nextcloud-album-sync-<version>-windows-x86_64.exe`,
    `nextcloud-album-sync-<version>-macos-arm64`,
    `nextcloud-album-sync-<version>-macos-x86_64` and
-   `nextcloud-album-sync-<version>-android-arm64.apk` — to the GitHub
+   `nextcloud-album-sync-<version>-android.apk` — to the GitHub
    release of the tag. The workflow is re-run safe (it creates the
    release when missing and re-uploads with `--clobber`) and accepts a
    `workflow_dispatch` tag input, so tags cut before the workflow existed
-   can still be released.
+   can still be released. For upgrade-compatible Android releases, add
+   the `ANDROID_KEYSTORE_BASE64` + `ANDROID_KEYSTORE_PASS` repo secrets
+   (a stable signing key); without them CI self-signs per run and
+   sideload users must reinstall on update.
 6. Release notes: the `## <version>` section of `CHANGES.md` becomes the
    release notes; the workflow falls back to a literal "Release <tag>."
    line when the section is missing.

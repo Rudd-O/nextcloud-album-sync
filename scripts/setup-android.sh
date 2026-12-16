@@ -1,27 +1,24 @@
 #!/usr/bin/env bash
-# Install the Android SDK + NDK into the project-local, gitignored
+# Install the Android SDK into the project-local, gitignored
 # .android-sdk/ directory — no root required. This is the toolchain
 # scripts/build-android.sh uses.
 #
 #   ./scripts/setup-android.sh
 #
-# Downloads from Google's official servers (~3 GB total, ~4 GB on disk):
+# Downloads from Google's official servers (~800 MB, ~1.5 GB on disk):
 #   - cmdline-tools (sdkmanager)
-#   - build-tools 35.0.0 + platform android-35 (aapt2, zipalign, apksigner,
-#     android.jar)
-#   - NDK r27c (the clang/lld cross toolchain for aarch64-linux-android)
+#   - build-tools 36.0.0 + platform android-35 (what AGP 9.0.0 consumes;
+#     the app is pure Kotlin — no NDK is needed any more)
 #
-# Requirements: curl, unzip, a JDK (java/keytool), ~4 GB free disk.
+# Requirements: curl, unzip, a JDK (java; AGP needs 17+).
 # Re-running is safe: already-installed components are skipped.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SDK="$PWD/.android-sdk"
-NDK_REV=27.2.12479018          # directory name sdkmanager/build scripts expect
-BUILD_TOOLS="35.0.0"
+BUILD_TOOLS="36.0.0"
 PLATFORM="android-35"
 CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-NDK_URL="https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
 
 for tool in curl unzip java; do
     command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
@@ -60,18 +57,9 @@ printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' \
 
 # --- build-tools + platform ----------------------------------------------------
 if [ ! -d "$SDK/build-tools/$BUILD_TOOLS" ] || [ ! -f "$SDK/platforms/$PLATFORM/android.jar" ]; then
-    echo "==> installing build-tools $BUILD_TOOLS + platform $PLATFORM (~700 MB)"
+    echo "==> installing build-tools $BUILD_TOOLS + platform $PLATFORM (~800 MB)"
     "$SDKM" --sdk_root="$SDK" "build-tools;$BUILD_TOOLS" "platforms;$PLATFORM" >/dev/null
 fi
 
-# --- NDK ------------------------------------------------------------------------
-if [ ! -d "$SDK/ndk/$NDK_REV" ]; then
-    echo "==> downloading the NDK r27c (~650 MB)"
-    curl -fsSL "$NDK_URL" -o "$TMP/ndk.zip"
-    unzip -q "$TMP/ndk.zip" -d "$TMP"
-    mkdir -p "$SDK/ndk"
-    mv "$TMP/android-ndk-r27c" "$SDK/ndk/$NDK_REV"
-fi
-
-echo "done — Android SDK + NDK installed under $SDK (gitignored)."
+echo "done — Android SDK installed under $SDK (gitignored)."
 echo "build the APK with: ./scripts/build-android.sh"

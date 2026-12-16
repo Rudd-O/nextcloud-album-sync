@@ -1,7 +1,8 @@
 # Release: build the Linux (native), Windows (cross-compiled), macOS
-# (native, Apple Silicon + Intel) binaries and the Android (arm64) APK,
-# and publish them as assets of a GitHub release — the artifacts users
-# install (README.md → Downloading and running). Triggered by a version
+# (native, Apple Silicon + Intel) binaries and the Android APK (universal
+# — the pure-Kotlin app under android/), and publish them as assets of a
+# GitHub release — the artifacts users install (README.md → Downloading
+# and running). Triggered by a version
 # tag push
 # (v<major>.<minor>.<micro>), or manually via workflow_dispatch with the
 # tag as an input: the workflow definition runs from the default branch
@@ -193,7 +194,8 @@ jobs:
   android:
     name: Build and upload (Android)
     # The `release` job must have created the GitHub release first; this
-    # job only builds the APK and uploads it.
+    # job only builds the APK and uploads it. The app is a pure-Kotlin
+    # Gradle project (android/): a JDK + the runner's Android SDK, no NDK.
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -219,24 +221,39 @@ jobs:
           ref: ${{ steps.resolve.outputs.tag }}
           persist-credentials: false
 
-      - name: Build the APK
+      - name: Set up JDK
+        # AGP 9 requires JDK 17+; Gradle 9 runs on 17–24. The runner image
+        # ships the Android SDK ($ANDROID_HOME, licenses accepted); AGP
+        # auto-downloads any missing platform/build-tools.
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Load the signing key (optional)
+        # Upgrade-compatible release APKs need one stable key: store it as
+        # the ANDROID_KEYSTORE_BASE64 secret (base64 of the keystore) +
+        # ANDROID_KEYSTORE_PASS. Without it the build script self-signs
+        # with a fresh key on every run (sideload users must reinstall).
         env:
-          TAG: ${{ steps.resolve.outputs.tag }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
           set -eu
-          rustup target add aarch64-linux-android
-          # The runner image ships the Android SDK ($ANDROID_HOME: build-tools,
-          # platforms); install the NDK on demand if the image lacks it.
-          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME/build-tools" ]; then
-            echo "::error::Android SDK not found on the runner (ANDROID_HOME unset)"
-            exit 1
+          if [ -n "$KS_B64" ]; then
+            KS="$RUNNER_TEMP/release.keystore"
+            echo "$KS_B64" | base64 -d > "$KS"
+            {
+              echo "ANDROID_KEYSTORE=$KS"
+              echo "ANDROID_KEYSTORE_PASS=${KS_PASS:-android}"
+            } >> "$GITHUB_ENV"
           fi
-          if ! ls -d "$ANDROID_HOME"/ndk/* >/dev/null 2>&1; then
-            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-            yes | "$SDKM" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
-            "$SDKM" --sdk_root="$ANDROID_HOME" "ndk;27.2.12479018" >/dev/null
-          fi
-          ./scripts/build-android.sh
+
+      - name: Build the APK
+        # The script reads the version from Cargo.toml (tag-checked
+        # against it by the release job), builds with the Gradle wrapper,
+        # signs and verifies the APK.
+        run: ./scripts/build-android.sh
 
       - name: Upload to the GitHub release
         env:
@@ -246,5 +263,5 @@ jobs:
           set -eu
           version="${TAG#v}"
           gh release upload "$TAG" \
-            "dist/nextcloud-album-sync-${version}-android-arm64.apk" \
+            "dist/nextcloud-album-sync-${version}-android.apk" \
             --clobber

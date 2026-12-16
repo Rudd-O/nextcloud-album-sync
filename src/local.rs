@@ -6,10 +6,10 @@ use crate::storage::FileSystem;
 
 /// Lists the files (name -> size in bytes) directly inside the target.
 ///
-/// Delegates to the [`FileSystem`] implementation — a native folder
-/// (desktop) or a SAF tree (Android); both skip sub-directories and the
-/// `.<name>.<fileid>.part` temp files of previous aborted runs. A target
-/// that cannot be read is an error (fatal for the sync).
+/// Delegates to the [`FileSystem`] implementation — a native folder; it
+/// skips sub-directories and the `.<name>.<fileid>.part` temp files of
+/// previous aborted runs. A target that cannot be read is an error (fatal
+/// for the sync).
 pub fn scan_local(fs: &dyn FileSystem) -> Result<HashMap<String, u64>, String> {
     fs.list_files()
 }

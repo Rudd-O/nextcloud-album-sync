@@ -1,21 +1,26 @@
 # Nextcloud album sync: specification
 
-This application is a single-window desktop cross-platform (Windows / Linux / macOS / Android) application.
+This application is a single-window cross-platform application: on the
+desktops (Windows / Linux / macOS) a Rust + egui binary; on Android a
+native Kotlin + Jetpack Compose app (Material 3) built from the `android/`
+Gradle project. Both perform the same one-way *incremental* synchronization
+of a Nextcloud Memories album (shared to the user as a hyperlink) to a
+local folder.
 
 The goal of the application is to facilitate the one-way *incremental* synchronization
 of a Nextcloud Memories album (shared to the user as a hyperlink) from the remote server
 to the user's computer (in a folder).
 
-The app should be shippable as a Rust compiled binary that will run on Linux x64 when
+The desktop app should be shippable as a Rust compiled binary that will run on Linux x64 when
 compiled for that architecture, a Rust compiled EXE that will run on Windows x64
 when compiled for that architecture, or a Rust compiled binary that will run on
 macOS (Apple Silicon and Intel) when compiled for those architectures.  It should
 be possible to cross-compile the binary on Linux to target Windows so I can ship
 test binaries to my users.  The macOS binaries are built natively on macOS CI
 runners and ship unsigned and un-notarized (see README.md → Downloading and
-running).  The Android APK (arm64) is built with the NDK on Linux CI runners
-and ships signed with a self-made key for sideloading (see README.md →
-Downloading and running).
+running).  The Android APK is built with Gradle on Linux CI runners and ships
+signed with a self-made key for sideloading (see README.md → Downloading and
+running).
 
 ## Sync screen 
 
@@ -88,26 +93,38 @@ the second one gets saved as `A (1).mp4` on disk, and so on and so forth.
 
 ## Android
 
-On Android the app runs as a sideloaded APK (arm64). Platform differences
-from the desktop behavior above:
+On Android the app is a separate native application — pure Kotlin +
+Jetpack Compose (Material 3), built with Gradle/AGP from the `android/`
+project — shipped as a sideloaded universal APK (no app-native code; the
+only native libraries are AndroidX's small graphics-path libs, bundled
+for every ABI, so the APK runs on any device architecture). The Rust core
+stays desktop-only. Platform behavior:
 
 * The app requests no permissions at all beyond `INTERNET` (network): the
   target folder is picked through the system Storage Access Framework
-  picker (`ACTION_OPEN_DOCUMENT_TREE`, launched by a translucent helper
-  activity), and the picker's persistable URI grant is what authorizes
-  reading and writing the folder — across app restarts.
+  picker (`ACTION_OPEN_DOCUMENT_TREE`), and the picker's persistable URI
+  grant is what authorizes reading and writing the folder — across app
+  restarts.
 * The target folder is a SAF tree, not a filesystem path: listing,
   creating, writing, renaming and deleting go through the document
-  provider (a small Java layer called over JNI). There is no path text
-  field; the folder is shown by the description the picker provides.
-* The UI uses a Material Design 3 dark palette (purple primary accents,
-  filled pill-shaped buttons, elevated surfaces) instead of the egui
-  default grays; the desktop UI keeps the egui defaults for now.
-* TLS trusts the Android system CA store; user-installed certificates are
-  not visible to the pure-Rust app (a self-signed-certs server needs the
-  desktop build, or a future custom-roots option).
-* The sync runs while the app is in the foreground; there is no background
-  service yet.
-* Everything else — the sync screen, the Synchronize-button gating, live
-  progress with rate and ETA, error logging, cancellation on close, safe
-  file names, conflict resolution — is as specified above.
+  provider (`DocumentsContract` / `ContentResolver`). There is no path
+  text field; the folder is shown by the name the picker provides. The
+  picked folder is re-validated on startup; when the grant is gone the UI
+  asks for it to be picked again.
+* The UI is Material Design 3 and follows the system light/dark setting.
+  The sync screen has the same inputs and gating as the desktop screen
+  (share-link field with the native IME paste, folder button, gated
+  Synchronize button with a hint about what is missing), plus a Cancel
+  button while a sync runs. Progress shows file and byte counts, transfer
+  rate and ETA below a determinate bar (indeterminate while listing);
+  errors are listed below that.
+* The sync runs as a coroutine in the app's foreground ViewModel; there is
+  no background service yet. Cancel aborts in-flight downloads and removes
+  their temp files; the run dies with the app process.
+* TLS trusts the system CA store (OkHttp defaults).
+* Everything else — the incremental sync semantics, safe file names, name
+  conflict resolution, non-fatal download errors, fatal listing/local-scan
+  errors, the 30-second no-data idle timeout, the `OCS-APIRequest` header,
+  the `.<name>.<fileid>.part` temp-file scheme with size verification —
+  is as specified above. The Kotlin port keeps the same behavior and is
+  covered by JVM unit tests (see Developer.md).

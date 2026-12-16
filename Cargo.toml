@@ -5,15 +5,6 @@ edition = "2024"
 description = "One-way incremental sync of a Nextcloud Memories album (shared via public link) to a local folder"
 license = "GPL-3.0-or-later"
 
-# The lib is built as both the rlib (which the bin and the tests link
-# against) and a cdylib: on Android the cdylib is what the NativeActivity
-# loads — libnextcloud_album_sync.so, exporting `android_main` from
-# src/ui.rs (see android/AndroidManifest.xml and scripts/build-android.sh).
-# Desktop builds therefore produce one extra (unused) .so artifact
-# alongside the executable.
-[lib]
-crate-type = ["cdylib", "lib"]
-
 [dependencies]
 egui = "0.38.1"
 futures = "0.3.34"
@@ -22,8 +13,6 @@ serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "fs", "io-util", "macros"] }
 url = "2.5.9"
 
-# Desktop targets (Linux / Windows / macOS).
-[target.'cfg(not(target_os = "android"))'.dependencies]
 # glow backend: OpenGL is loaded at runtime (no build-time GL/Vulkan SDK
 # needed), which keeps the Linux -> Windows x64 cross-compile self-contained.
 eframe = { version = "0.38.1", default-features = false, features = [
@@ -44,39 +33,6 @@ winit = "0.30"
 # Linux.
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json", "query", "stream"] }
 rfd = "0.18.0"
-
-# Android target. Feature notes:
-# - no `accesskit`: eframe refuses to compile it together with
-#   `android-native-activity`;
-# - no `clipboard`/`links`: no OS integration through this backend (egui
-#   simulates the clipboard internally);
-# - rustls instead of native-tls (native-tls has no Android backend).
-#   reqwest is built `rustls-no-provider` because its default rustls path
-#   uses rustls-platform-verifier, which on Android needs a Kotlin/JNI
-#   component a pure-Rust NativeActivity app does not carry (and aborts
-#   the process when it is missing). The roots are instead loaded from
-#   the Android system CA store and passed explicitly (see
-#   src/memories/client.rs); user-installed CA certificates are NOT
-#   visible to a pure-Rust app — a self-signed-certs Nextcloud needs the
-#   desktop build, or a future custom-roots option.
-[target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.38.1", default-features = false, features = [
-    "glow",
-    "default_fonts",
-    "android-native-activity",
-] }
-# Direct dep so `winit::platform::android` is nameable from the bin crate;
-# the Android backend itself is enabled through egui-winit's feature.
-winit = { version = "0.30", default-features = false }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "query", "stream"] }
-# The crypto provider for the `rustls-no-provider` reqwest build: ring
-# (its C/asm cross-compiles cleanly with the NDK; aws-lc-rs would need
-# CMake). Installed as the process default in MemoriesClient::new.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# JNI for driving the Android activity from Rust (back-button exit:
-# AndroidApp pointers → Activity.finish()). Matches the version the
-# android-activity crate (via winit) already resolves to.
-jni = "0.22"
 
 [profile.release]
 opt-level = "z"

@@ -108,40 +108,41 @@ TLS resolves to `native-tls → security-framework` (no OpenSSL needed); the
 binary ships unsigned — see README → *Downloading and running* for the
 Gatekeeper notes.
 
-### Android (arm64 APK)
+### Android (APK)
 
-One-time toolchain setup — installs the Android SDK + NDK into the
-project-local, gitignored `.android-sdk/` directory (no root required;
-~3 GB of downloads):
+The Android app is **not** the Rust code: it is a separate native app —
+pure Kotlin + Jetpack Compose (Material 3) — in the Gradle/AGP project
+under `android/`. The Rust core stays desktop-only. The APK is universal
+(its only native libraries are AndroidX's prebuilt graphics-path libs,
+bundled for every ABI), so no NDK is involved.
+
+One-time toolchain setup — installs the Android SDK (cmdline-tools,
+build-tools 36.0.0, platform android-35) into the project-local, gitignored
+`.android-sdk/` directory (no root required; ~800 MB of downloads):
 
 ```sh
 ./scripts/setup-android.sh
 ```
 
-Requirements: `curl`, `unzip`, a JDK (`java`/`keytool`), Rust.
+Requirements: `curl`, `unzip`, a JDK 17+ (`java`). The Gradle wrapper
+downloads Gradle itself on first run.
 
 Build the APK:
 
 ```sh
 ./scripts/build-android.sh
-# -> dist/nextcloud-album-sync-<version>-android-arm64.apk
+# -> dist/nextcloud-album-sync-<version>-android.apk
 ```
 
 What the script does:
 
-1. `cargo build --release --target aarch64-linux-android --lib` — the lib's
-   cdylib (`libnextcloud_album_sync.so`) exporting `android_main` (bin
-   targets cannot be cdylibs; that is why the egui front end lives in the
-   library crate — see *Code structure* below),
-2. `aapt2 link` of `android/AndroidManifest.xml` (the min/target SDK levels
-   and the version come from the script / `Cargo.toml`),
-3. `classes.dex` — the Java helper classes under `android/java/`
-   (`Safer`, `PickerActivity`, `NativePicker`) compiled with ECJ
-   (downloaded once into `~/.cache/nextcloud-album-sync/ecj/`, overridable
-   with `ECJ_CACHE`) against the platform jar and converted with `d8`
-   (Android's package scanner rejects APKs with no code at all),
-4. the native lib into `lib/arm64-v8a/` and the stored (uncompressed)
-   `classes.dex` at the APK root, then `zipalign` + `apksigner`.
+1. derives the version from `Cargo.toml` (the single source of truth; the
+   Release workflow checks the tag against it) and passes it to Gradle
+   (`-PappVersion` / `-PappVersionCode`),
+2. runs `android/gradlew assembleRelease` — AGP 9.0.0 with its built-in
+   Kotlin, the Compose compiler plugin, Compose BOM; minSdk 24,
+   target/compileSdk 35, JVM target 17,
+3. `zipalign` + `apksigner` the release APK, then `apksigner verify`.
 
 Signing: unless `ANDROID_KEYSTORE` (+ `ANDROID_KEYSTORE_PASS`) points at a
 keystore, a self-signed key is generated once under
@@ -149,55 +150,67 @@ keystore, a self-signed key is generated once under
 (its password is the well-known debug password — it is *not* a secret; the
 APK is sideloaded, not store-distributed). APKs signed with different keys
 are not upgrade-compatible for users; for a stable distribution key, set
-the env vars (e.g. from CI secrets).
+the env vars (the Release workflow reads the `ANDROID_KEYSTORE_BASE64` +
+`ANDROID_KEYSTORE_PASS` repo secrets when they exist).
 
-Android-specific code matters:
+The Android project (`android/`):
 
-* eframe features for the Android target: `glow`, `default_fonts`,
-  `android-native-activity` — no `accesskit` (eframe refuses to compile it
-  together with the native-activity backend), no `clipboard`/`links` (no OS
-  integration through this backend; egui simulates the clipboard).
-* Entry point: `android_main` in `src/ui.rs`; the manifest's
-  `android.app.NativeActivity` loads the cdylib named by
-  `android.app.lib_name`.
-* TLS: `reqwest` is built `rustls-no-provider`, with a direct `rustls` dep
-  providing the `ring` crypto provider (installed as the process default in
-  `MemoriesClient::new`). Roots are read from the Android *system* CA store
-  (`/system/etc/security/cacerts` and the Conscrypt APEX) and passed via
-  `tls_certs_only` — supplying explicit roots also bypasses reqwest's
-  JVM-dependent `rustls-platform-verifier`, which aborts the process in a
-  pure-Rust app. User-installed CA certificates are not visible to a
-  pure-Rust app: a self-signed-certs Nextcloud needs the desktop build (or
-  a future custom-roots option).
-* Storage: the `FileSystem` trait (`src/storage/mod.rs`) abstracts the
-  target folder — `NativeFs` (plain file I/O) on desktop, `SafFileSystem`
-  (`src/storage/saf.rs`, DocumentsProvider over JNI) on Android. The app
-  declares no storage permission at all: the SAF picker's persistable URI
-  grant authorizes the folder. Downloads stream into a `TargetWriter`
-  (a boxed `AsyncWrite`), so the engine is storage-agnostic.
-* Folder picker: Android uses the system SAF picker
-  (`ACTION_OPEN_DOCUMENT_TREE`), run by the translucent `PickerActivity`;
-  the picked tree URI comes back through the `NativePicker.onTreePicked`
-  JNI callback into an atomic flag the UI polls. Desktop keeps `rfd`.
-* Java layer (`android/java/com/ruddo/nextcloudalbumsync/`): `Safer`
-  (holds the tree URI; list/create/write/rename/delete through
-  `DocumentsContract`), `PickerActivity` (runs the picker, takes the
-  persistable grant, hands the URI to Rust), `NativePicker` (the JNI
-  callback). JNI-attached worker threads cannot resolve app classes on
-  their own, so `saf.rs` caches the app's `ClassLoader` at startup and
-  installs it per thread before every call.
-* UI theme: `src/theme.rs` (Android-only) applies a Material Design 3
-  dark palette — primary purple accents, filled pill buttons, elevated
-  surfaces — over the egui visuals; desktop keeps the egui defaults.
+```
+android/
+  settings.gradle.kts, build.gradle.kts   Gradle/AGP config (AGP 9.0.0)
+  gradlew, gradle/wrapper/                Gradle wrapper (9.9.4)
+  app/
+    build.gradle.kts                      app module: Compose, OkHttp, Gson, coroutines
+    src/main/AndroidManifest.xml          INTERNET permission only
+    src/main/java/com/ruddo/nextcloudalbumsync/
+      MainActivity.kt                     the single activity + SAF folder picker
+      data/
+        RemoteFile.kt                     one album file (fileid, name, size)
+        ShareLink.kt                      share-link parsing (ported from Rust)
+        MemoriesClient.kt                 Memories API client (OkHttp + coroutines)
+      storage/
+        TargetStorage.kt                  the sync-target interface
+        SafStorage.kt                     SAF tree via DocumentsContract/ContentResolver
+        TreeStore.kt                      persisted tree URI (SharedPreferences)
+      sync/
+        Sanitize.kt                       FAT32/NTFS/ext4-safe names (ported from Rust)
+        Plan.kt                           incremental diff + name mapping (ported)
+        SyncProgress.kt                   atomic progress state + in-flight guard
+        SyncEngine.kt                     sync orchestration (coroutines, 4-at-a-time)
+      ui/
+        Theme.kt                          Material 3, follows system light/dark
+        SyncViewModel.kt                  state + sync execution + progress sampling
+        SyncScreen.kt                     the single Compose screen
+        Format.kt                         byte/duration formatting
+    src/test/java/…                       JVM unit tests (see Tests below)
+```
+
+Android-specific matters:
+
+* **No permissions** beyond `INTERNET`: the folder picker is the system SAF
+  picker (`ActivityResultContracts.OpenDocumentTree`); the Activity takes
+  the persistable read+write URI grant and `TreeStore` persists the URI
+  across restarts. `SafStorage` does all file operations through
+  `DocumentsContract`/`ContentResolver`.
+* **TLS**: OkHttp defaults — the system CA store, no manual root loading.
+  User-installed CA certificates are not trusted by apps on Android by
+  default (a self-signed-certs server needs the desktop build).
+* **Sync**: coroutines (`viewModelScope`, `Dispatchers.Default`/`IO`);
+  cancelling the ViewModel's job (the Cancel button) aborts in-flight
+  downloads — the OkHttp call is cancelled when the coroutine completes —
+  and the engine's temp-file guards clean up under `NonCancellable`.
+* The Rust behaviour is ported 1:1: same temp-file scheme
+  (`.<name>.<fileid>.part`), size verification, close-before-rename,
+  4-at-a-time downloads, 30 s no-data idle timeouts, the `OCS-APIRequest`
+  header, fatal listing/local-scan vs. non-fatal download errors.
 
 Known limitations (v1):
 
-* arm64-v8a only (no armv7/x86_64).
 * The sync runs while the app is in the foreground; Android may kill
   backgrounded apps (no foreground service yet).
 * Force-killing the app can leave `.part` temp files behind (a hidden
-  `.<name>.<fileid>.part` document on SAF; the clean shutdown path runs
-  when the activity is destroyed gracefully).
+  `.<name>.<fileid>.part` document on SAF; the clean paths — cancel,
+  failure, completed runs — remove them).
 
 ## Tests
 
@@ -205,32 +218,39 @@ Known limitations (v1):
 cargo test
 ```
 
-The test suite covers filename sanitization, share-link parsing, the
+The desktop suite covers filename sanitization, share-link parsing, the
 incremental diff/plan logic, and full end-to-end sync runs (happy path,
 mismatches, download errors, fatal listing errors, timeouts, truncated
 transfers, cancellation, concurrency) against a mock Nextcloud server.
 
-The Android target is not covered by `cargo test` (no device or emulator in
-the loop): `./scripts/build-android.sh` is the local compile check — it
-also compile-checks the Java helper layer (ECJ) — and the release pipeline
-builds the APK on every tag.
+The Kotlin app has its own JVM test suite — no device or emulator needed:
+
+```sh
+cd android && ./gradlew testDebugUnitTest
+```
+
+It covers the ported pure logic (sanitize, share-link parsing, plan), the
+API client against a mock server, the progress state, and end-to-end
+engine runs (skip/download/non-fatal errors/size mismatch + temp cleanup/
+fatal listing and local-scan errors/cancellation) against an in-memory
+sync target. The `Android` GitHub workflow runs it (plus a debug build) on
+pushes and pull requests touching `android/`; the release pipeline builds
+the APK on every tag.
 
 ## Code structure
 
 ```
 src/
   lib.rs             library core + the `ui` module declaration
-  ui.rs              the single sync screen (egui) + the app entry points
-                     (`run_app`; `android_main` for the Android cdylib)
+  ui.rs              the single sync screen (egui) + the desktop entry point
+                     (`run_app`)
   main.rs            thin desktop entry point
-  theme.rs           Material Design 3 dark palette (Android only)
   memories/
     link.rs          share-link parsing
     client.rs        Memories public album API client (list + stream)
   storage/
     mod.rs           `FileSystem` trait + target-writer types
-    native.rs        `NativeFs` — plain file I/O (desktop)
-    saf.rs           `SafFileSystem` — DocumentsProvider over JNI (Android)
+    native.rs        `NativeFs` — plain file I/O
   sync/
     cancel.rs        watch-channel cancellation (interrupts stalled downloads)
     engine.rs        sync orchestration, temp-file guards, atomic saves
@@ -240,27 +260,24 @@ src/
   local.rs           target-folder scanning (over `FileSystem`)
 tests/
   integration.rs     end-to-end tests against a mock Memories server
-android/
-  AndroidManifest.xml  sideloaded-APK manifest (NativeActivity +
-                       PickerActivity; INTERNET permission only)
-  java/com/ruddo/nextcloudalbumsync/
-    Safer.java         SAF document operations (list/create/write/rename/delete)
-    PickerActivity.java  runs the system folder picker, persists the grant
-    NativePicker.java    JNI callback: picked tree URI to Rust
+android/             the Android app — pure Kotlin + Jetpack Compose
+                     (Gradle/AGP project; see the Android build section
+                     above for the file map)
 scripts/
   build-windows.sh   Windows x64 cross-build from Linux
-  build-android.sh   Android APK build (cargo + aapt2 + ecj + d8 + zipalign + apksigner)
-  setup-android.sh   one-time SDK+NDK install into .android-sdk/
+  build-android.sh   Android APK build (Gradle + zipalign + apksigner)
+  setup-android.sh   one-time SDK install into .android-sdk/
 ```
 
-Why the front end lives in the library crate: the Android build packages the
-lib's cdylib (bin targets cannot have `crate-type` set), and `android_main`
-must be exported from it. The core modules (`memories`, `storage`, `sync`,
-`sanitize`, `local`) remain UI-free and testable without a display. The
-lib's `crate-type = ["cdylib", "lib"]` means desktop builds produce one
-extra (unused) `.so` alongside the executable.
+The `ui` module (egui front end) lives in the library crate — a leftover of
+the former Rust-on-Android design, kept because its pure helpers
+(progress formatting, the transfer-rate estimator) are unit-tested with
+the lib. The core modules (`memories`, `storage`, `sync`, `sanitize`,
+`local`) remain UI-free and testable without a display.
 
-The sync runs on a dedicated worker thread with its own tokio runtime; the UI
-thread only polls atomic progress state, so the window stays responsive.
-Downloads run 4-at-a-time; each enforces a 30 s no-data idle timeout and can
-be cancelled mid-stream.
+The desktop sync runs on a dedicated worker thread with its own tokio
+runtime; the UI thread only polls atomic progress state, so the window
+stays responsive. Downloads run 4-at-a-time; each enforces a 30 s no-data
+idle timeout and can be cancelled mid-stream. The Kotlin app mirrors this
+with coroutines (4-at-a-time via `flatMapMerge`, cancellation via the
+ViewModel's job).

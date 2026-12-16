@@ -37,7 +37,7 @@ Prebuilt binaries for all platforms are attached to every
 * `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
 * `nextcloud-album-sync-<version>-macos-arm64` — macOS, Apple Silicon (M-series)
 * `nextcloud-album-sync-<version>-macos-x86_64` — macOS, Intel
-* `nextcloud-album-sync-<version>-android-arm64.apk` — Android (arm64 phones)
+* `nextcloud-album-sync-<version>-android.apk` — Android (any architecture)
 
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
@@ -93,24 +93,30 @@ and bypassing Apple's nagware — so the binaries ship unsigned and
 un-notarized, deliberately. There is no `.app` bundle and no icon; it is a
 plain executable.
 
-### Android (arm64)
+### Android
 
-Download the `.apk` and sideload it — open it with
-your phone's file manager or via `adb install`; Android will ask you to
+Download the `.apk` (it is universal — it runs on any phone architecture)
+and sideload it — open it with your phone's file manager or via
+`adb install`; Android will ask you to
 allow installing outside the store (the usual "unknown sources"
 confirmation). The app is not on any store and is signed with a
 self-made key — fine for sideloading; an update signed with a different
 key would require reinstalling.
 
-The app needs no permissions beyond network access: the target folder is
+The Android app is a native Kotlin app with a Material Design 3 interface
+that follows your system light/dark setting. It needs no permissions
+beyond network access: the target folder is
 picked with the system folder picker ("Choose folder…"), and Android
 remembers the choice for the next sync — no "All files access" grant, no
-typed paths.
+typed paths. Pasting works like everywhere else on Android (long-press →
+Paste, or the keyboard's clipboard).
 
 Two Android caveats: the sync runs while the app is in the foreground
-(Android may stop it in the background), and only the system CA store is
-trusted (user-installed certificates are not visible to the pure-Rust
-app).
+(Android may stop it in the background — a **Cancel** button stops it on
+purpose), and only the system CA store is trusted (Android does not let
+apps trust user-installed certificates by default, so a server with a
+self-signed certificate needs the certificate added to the system store —
+a device-admin/root operation — or the desktop build).
 
 Either way the app opens a single window — the share-link and target-folder
 steps are described under *Using it* below.
@@ -146,8 +152,8 @@ target-folder row:
 
 1. **Paste** the share link into the field.
 2. **Select** the target folder — a directory picker on desktop, the
-   system folder picker on Android (no permissions needed; see *Android
-   (arm64)* above).
+   system folder picker on Android (no permissions needed; see *Android*
+   above).
 
 The **Synchronize** button below stays disabled — with a hint about what
 is missing — until both are set; the link and the folder are validated
@@ -156,14 +162,15 @@ when you press it.
 The app then lists the album and the target folder by name + size and
 downloads — from byte 0, no resume — only what is missing or whose size
 changed.  A progress bar shows the files synced and the bytes done out of
-the album totals, plus the percentage, a smoothed transfer rate and an ETA
-(e.g. `34% · 78.4 MiB/s · ETA 4m10s`); it keeps moving even during one big
-video, because it tracks in-flight bytes, not just completed files.  A
-single failed download never interrupts the rest of the sync: non-fatal
-errors are logged into a text box that only appears when an error occurred;
-fatal errors (album listing, target-folder inspection) stop the sync and
-are logged the same way.  The sync ends with the progress bar at 100% and
-a clear *Download finished* indication.
+the album totals; the desktop bar also carries the percentage, a smoothed
+transfer rate and an ETA (e.g. `34% · 78.4 MiB/s · ETA 4m10s`), the
+Android screen shows them as labels below the bar.  The bar keeps moving
+even during one big video, because it tracks in-flight bytes, not just
+completed files.  A single failed download never interrupts the rest of
+the sync: non-fatal errors are logged into a list that only appears when
+an error occurred; fatal errors (album listing, target-folder inspection)
+stop the sync and are logged the same way.  The sync ends with the
+progress bar at 100% and a clear *Download finished* indication.
 
 When the album grows, run the app again with the same link and folder:
 only the new or changed files are downloaded.
@@ -181,6 +188,7 @@ only the new or changed files are downloaded.
 * **Closing the window is safe** — in-flight downloads are interrupted
   immediately, partial `.part` temp files are removed, and completed files
   are renamed atomically, so no half-written files are ever left behind.
+  On Android the **Cancel** button does the same on purpose.
 
 ## License
 
