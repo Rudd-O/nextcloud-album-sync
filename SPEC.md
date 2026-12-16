@@ -21,6 +21,12 @@ the user is prompted with two fields to enter:
 
 The button "Synchronize" appears below.
 
+**Synchronize button gating:** the button cannot be pushed until a share link
+has been pasted into the text field *and* a target folder has been selected;
+until then it stays visibly disabled with a hint about what is missing.
+Validation that the pasted text really is a Memories album share link (and
+that the selected folder exists) happens when the button is pushed.
+
 When the button is pushed, the button is hidden and then synchronization begins
 (see *Synchronization* below), and a progress bar appears where the button was, indicating
 the progress of the synchronization, with a label within / below that indicates the

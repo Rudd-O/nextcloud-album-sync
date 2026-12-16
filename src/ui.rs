@@ -265,13 +265,31 @@ impl SyncApp {
             ui.add_space(8.0);
         }
 
-        // The button; hidden as soon as the sync starts.
+        // The button; hidden as soon as the sync starts. It stays disabled
+        // until both required inputs are present, so a sync can neither be
+        // started nor even attempted without them. (start_sync() re-validates
+        // on click as a backstop, e.g. a folder deleted after selection.)
+        let ready = self.sync_inputs_ready();
+        if !ready {
+            ui.weak(
+                "Paste the share link and select a target folder to enable Synchronize.",
+            );
+        }
         if ui
-            .add(egui::Button::new("Synchronize").min_size(egui::vec2(160.0, 28.0)))
+            .add_enabled(
+                ready,
+                egui::Button::new("Synchronize").min_size(egui::vec2(160.0, 28.0)),
+            )
             .clicked()
         {
             self.start_sync();
         }
+    }
+
+    /// Whether both required inputs are present — the enable gate for the
+    /// Synchronize button.
+    fn sync_inputs_ready(&self) -> bool {
+        self.target_dir.is_some() && !self.share_url.trim().is_empty()
     }
 
     /// The progress state: progress bar (where the button was), labels and
@@ -518,6 +536,20 @@ mod tests {
         // Live bytes = done + in-flight.
         assert!(label.contains("500 B / 1000 B"));
         assert!(label.contains("6 file(s) to go"));
+    }
+
+    #[test]
+    fn synchronize_button_gate() {
+        let app = SyncApp::new(Arc::new(std::sync::Mutex::new(None)));
+        assert!(!app.sync_inputs_ready(), "nothing entered yet");
+
+        let mut app = app;
+        app.share_url = "   ".to_string();
+        assert!(!app.sync_inputs_ready(), "whitespace is not a link");
+        app.share_url = "https://cloud.example.com/apps/memories/a/tok".to_string();
+        assert!(!app.sync_inputs_ready(), "still no target folder");
+        app.target_dir = Some(std::path::PathBuf::from("/tmp"));
+        assert!(app.sync_inputs_ready(), "both inputs present");
     }
 
     #[test]
