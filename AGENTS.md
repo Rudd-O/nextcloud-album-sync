@@ -27,6 +27,8 @@ a linker, no OpenSSL.
   procedure below).
 - `.github/workflows/test.yml` — `cargo test` on pushes to `master` and
   on pull requests.
+- `LICENSE` — the project's license: GNU GPL version 3, or any later
+  version (`license = "GPL-3.0-or-later"` in `Cargo.toml`).
 
 ## Code structure
 

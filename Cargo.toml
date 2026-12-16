@@ -3,7 +3,7 @@ name = "nextcloud-album-sync"
 version = "0.1.0"
 edition = "2024"
 description = "One-way incremental sync of a Nextcloud Memories album (shared via public link) to a local folder"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 # glow backend: OpenGL is loaded at runtime (no build-time GL/Vulkan SDK

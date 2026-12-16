@@ -251,3 +251,8 @@ The sync runs on a dedicated worker thread with its own tokio runtime; the UI
 thread only polls atomic progress state, so the window stays responsive.
 Downloads run 4-at-a-time; each enforces a 30 s no-data idle timeout and can
 be cancelled mid-stream.
+
+## License
+
+GNU General Public License version 3, or any later version — see
+[LICENSE](LICENSE).
