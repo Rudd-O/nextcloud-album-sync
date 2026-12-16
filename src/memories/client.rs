@@ -39,6 +39,11 @@ pub enum MemoriesError {
 impl fmt::Display for MemoriesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            MemoriesError::Http { status, url } if *status == 412 => write!(
+                f,
+                "server returned HTTP 412 (CSRF check failed) for {url} — \
+                 the request was not accepted as an API call"
+            ),
             MemoriesError::Http { status, url } => {
                 write!(f, "server returned HTTP {status} for {url}")
             }
@@ -68,8 +73,19 @@ impl MemoriesClient {
     /// (e.g. `https://cloud.example.com/apps/memories`), authenticating
     /// public-share requests with `token`.
     pub fn new(base_url: &str, token: &str) -> Result<Self, MemoriesError> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::HeaderName::from_static("ocs-apirequest"),
+            reqwest::header::HeaderValue::from_static("true"),
+        );
         let http = reqwest::Client::builder()
             .user_agent(concat!("nextcloud-album-sync/", env!("CARGO_PKG_VERSION")))
+            // Nextcloud's security middleware rejects API calls that do not
+            // identify themselves as API requests with *412 CSRF check
+            // failed* (browsers get away without it by sending the session
+            // `requesttoken`; headless clients must send this header instead
+            // — the Memories e2e suite does the same).
+            .default_headers(headers)
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(|e| MemoriesError::Network(e.to_string()))?;

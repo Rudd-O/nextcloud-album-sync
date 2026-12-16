@@ -39,8 +39,18 @@ struct Mock {
     files: HashMap<u64, FileBehavior>,
     /// If set, the `/api/days` request hangs after sending its head.
     days_stall: bool,
-    /// Every request target seen so far.
-    requests: Arc<Mutex<Vec<String>>>,
+    /// Every request seen so far.
+    requests: Arc<Mutex<Vec<RecordedRequest>>>,
+}
+
+/// A request observed by the mock server.
+#[derive(Clone, Debug)]
+struct RecordedRequest {
+    /// The request target (path + query).
+    target: String,
+    /// Whether the client sent `OCS-APIRequest: true` — Nextcloud answers
+    /// API calls without it with *412 CSRF check failed*.
+    ocs_api_request: bool,
 }
 
 impl Mock {
@@ -100,7 +110,14 @@ fn handle_connection(mut stream: TcpStream, mock: &Mock) -> std::io::Result<()> 
     if method != "GET" {
         return Ok(());
     }
-    mock.requests.lock().unwrap().push(target.to_string());
+    let lower_head = head.to_ascii_lowercase();
+    mock.requests.lock().unwrap().push(RecordedRequest {
+        target: target.to_string(),
+        ocs_api_request: lower_head
+            .lines()
+            .skip(1)
+            .any(|l| l.trim_start().starts_with("ocs-apirequest:") && l.contains("true")),
+    });
 
     let path = target.split('?').next().unwrap_or(target);
     const BASE: &str = "/apps/memories";
@@ -300,18 +317,27 @@ async fn happy_path_incremental_sync() {
 
     // The mock server saw correctly authorized requests.
     let requests = mock.requests.lock().unwrap().clone();
-    assert!(requests.iter().any(|r| r.starts_with("/apps/memories/api/days?")));
-    assert!(requests.iter().any(|r| r.contains("nopreload=1")));
-    assert!(requests.iter().any(|r| r.contains("token=TOK123")));
-    assert!(requests.iter().any(|r| r.contains("albums=TOK123")));
     assert!(requests
         .iter()
-        .any(|r| r.starts_with("/apps/memories/api/stream/12?")));
+        .any(|r| r.target.starts_with("/apps/memories/api/days?")));
+    assert!(requests.iter().any(|r| r.target.contains("nopreload=1")));
+    assert!(requests.iter().any(|r| r.target.contains("token=TOK123")));
+    assert!(requests.iter().any(|r| r.target.contains("albums=TOK123")));
     assert!(requests
         .iter()
-        .any(|r| r.starts_with("/apps/memories/api/stream/13?")));
+        .any(|r| r.target.starts_with("/apps/memories/api/stream/12?")));
+    assert!(requests
+        .iter()
+        .any(|r| r.target.starts_with("/apps/memories/api/stream/13?")));
     // The already-synced file was NOT downloaded.
-    assert!(!requests.iter().any(|r| r.contains("stream/11")));
+    assert!(!requests.iter().any(|r| r.target.contains("stream/11")));
+    // Every request must carry the API-request header: Nextcloud answers API
+    // calls without it with 412 "CSRF check failed".
+    assert!(!requests.is_empty());
+    assert!(
+        requests.iter().all(|r| r.ocs_api_request),
+        "client must send OCS-APIRequest: true on every request"
+    );
 
     // Second run: everything matches now -> nothing to download (incremental).
     let engine2 = SyncEngine::new(client(&base), target.clone());
