@@ -1,54 +1,29 @@
-//! Scanning of the local target folder for the incremental comparison.
+//! Scanning of the sync target for the incremental comparison.
 
 use std::collections::HashMap;
-use std::path::Path;
 
-/// Lists the files (name -> size in bytes) directly inside `dir`.
+use crate::storage::FileSystem;
+
+/// Lists the files (name -> size in bytes) directly inside the target.
 ///
-/// * Sub-directories are ignored (the album is a flat list of files).
-/// * Hidden temp files created by previous aborted sync runs
-///   (`.<name>.<fileid>.part`) are skipped.
-/// * A directory that cannot be read is an error (fatal for the sync).
-pub fn scan_local(dir: &Path) -> Result<HashMap<String, u64>, String> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) => {
-            return Err(format!("{}: {e}", dir.display()));
-        }
-    };
-
-    let mut files = HashMap::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
-        };
-
-        let name = entry.file_name().to_string_lossy().into_owned();
-
-        // Skip our own partial-download temp files.
-        if name.starts_with('.') && name.ends_with(".part") {
-            continue;
-        }
-
-        // Follow symlinks: only regular files count.
-        let meta = match entry.metadata() {
-            Ok(meta) => meta,
-            Err(_) => continue, // unreadable entry: ignore it
-        };
-        if !meta.is_file() {
-            continue;
-        }
-
-        files.insert(name, meta.len());
-    }
-
-    Ok(files)
+/// Delegates to the [`FileSystem`] implementation — a native folder
+/// (desktop) or a SAF tree (Android); both skip sub-directories and the
+/// `.<name>.<fileid>.part` temp files of previous aborted runs. A target
+/// that cannot be read is an error (fatal for the sync).
+pub fn scan_local(fs: &dyn FileSystem) -> Result<HashMap<String, u64>, String> {
+    fs.list_files()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::NativeFs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    fn test_fs(dir: &Path) -> Arc<dyn FileSystem> {
+        Arc::new(NativeFs::new(dir).unwrap())
+    }
 
     #[test]
     fn scans_files_with_sizes() {
@@ -62,11 +37,15 @@ mod tests {
         std::fs::write(dir.join("sub/c.jpg"), b"ignore-me").unwrap();
         std::fs::write(dir.join(".x.jpg.42.part"), b"partial").unwrap();
 
-        let listing = scan_local(&dir).unwrap();
+        let listing = scan_local(&*test_fs(&dir)).unwrap();
         assert_eq!(listing.get("a.jpg"), Some(&5));
         assert_eq!(listing.get("b.mp4"), Some(&3));
         assert_eq!(listing.get("sub"), None, "directories are skipped");
-        assert_eq!(listing.get(".x.jpg.42.part"), None, "temp files are skipped");
+        assert_eq!(
+            listing.get(".x.jpg.42.part"),
+            None,
+            "temp files are skipped"
+        );
         assert_eq!(listing.len(), 2);
 
         std::fs::remove_dir_all(&dir).unwrap();
@@ -74,7 +53,15 @@ mod tests {
 
     #[test]
     fn missing_dir_is_an_error() {
-        let err = scan_local(Path::new("/nonexistent-dir-ncas")).unwrap_err();
+        // NativeFs refuses to be built on a missing folder…
+        let err = NativeFs::new(Path::new("/nonexistent-dir-ncas")).unwrap_err();
         assert!(err.contains("nonexistent-dir-ncas"));
+        // …and a folder deleted after selection fails the scan.
+        let dir = std::env::temp_dir().join(format!("ncas-local-gone-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fs = test_fs(&dir);
+        std::fs::remove_dir(&dir).unwrap();
+        let err = scan_local(&*fs).unwrap_err();
+        assert!(err.contains("ncas-local-gone"));
     }
 }

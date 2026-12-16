@@ -290,13 +290,16 @@ impl MemoriesClient {
     ///
     /// Returns the number of bytes written. The download always starts at
     /// byte 0 (no resume, per spec).
-    pub async fn download_to(
+    pub async fn download_to<W>(
         &self,
         file: &RemoteFile,
-        out: &mut tokio::fs::File,
+        out: &mut W,
         cancel: &crate::sync::cancel::CancelReceiver,
         on_bytes: impl FnMut(u64),
-    ) -> Result<u64, MemoriesError> {
+    ) -> Result<u64, MemoriesError>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
         if cancel.is_cancelled() {
             return Err(MemoriesError::Cancelled);
         }
@@ -307,13 +310,16 @@ impl MemoriesClient {
         }
     }
 
-    async fn download_stream(
+    async fn download_stream<W>(
         &self,
         file: &RemoteFile,
-        out: &mut tokio::fs::File,
+        out: &mut W,
         cancel: &crate::sync::cancel::CancelReceiver,
         mut on_bytes: impl FnMut(u64),
-    ) -> Result<u64, MemoriesError> {
+    ) -> Result<u64, MemoriesError>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
         let url = self.url(&format!("api/stream/{}", file.fileid));
         let resp = tokio::time::timeout(
             self.idle_timeout,

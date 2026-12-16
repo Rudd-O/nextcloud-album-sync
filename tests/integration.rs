@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nextcloud_album_sync::memories::{MemoriesClient, RemoteFile};
+use nextcloud_album_sync::storage::{FileSystem, NativeFs};
 use nextcloud_album_sync::sync::cancel::cancel_channel;
 use nextcloud_album_sync::sync::engine::SyncEngine;
 use nextcloud_album_sync::sync::progress::{Phase, SyncProgress};
@@ -246,6 +247,11 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The sync target for a test: a native folder at `dir`.
+fn native_fs(dir: &std::path::Path) -> Arc<dyn FileSystem> {
+    Arc::new(NativeFs::new(dir).expect("target directory must exist"))
+}
+
 /// Waits until `cond` holds or the deadline passes.
 async fn wait_until(mut cond: impl FnMut() -> bool, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
@@ -280,7 +286,7 @@ async fn happy_path_incremental_sync() {
     let target = temp_dir("happy");
     std::fs::write(target.join("done.jpg"), b"12345").unwrap();
 
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     // The cancel sender must stay alive for the whole run (a dropped sender
     // reads as "cancel" to the worker).
     let (_cancel_tx, cancel_rx) = cancel_channel();
@@ -340,7 +346,7 @@ async fn happy_path_incremental_sync() {
     );
 
     // Second run: everything matches now -> nothing to download (incremental).
-    let engine2 = SyncEngine::new(client(&base), target.clone());
+    let engine2 = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx2, rx2) = cancel_channel();
     let progress2 = Arc::new(SyncProgress::new());
     let outcome2 = engine2.run(progress2, rx2).await.unwrap();
@@ -361,7 +367,7 @@ async fn size_mismatch_is_redownloaded() {
     let target = temp_dir("mismatch");
     std::fs::write(target.join("photo.jpg"), b"stale!").unwrap(); // wrong size
 
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(progress, rx).await.unwrap();
@@ -386,7 +392,7 @@ async fn download_errors_are_not_fatal() {
     let (base, _server) = spawn_server(mock.clone());
 
     let target = temp_dir("dl-errors");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(Arc::clone(&progress), rx).await.unwrap();
@@ -416,7 +422,7 @@ async fn truncated_transfer_is_rejected() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("truncated");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(Arc::clone(&progress), rx).await.unwrap();
@@ -445,7 +451,7 @@ async fn incomplete_body_fails_size_check() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("short");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(Arc::clone(&progress), rx).await.unwrap();
@@ -465,7 +471,7 @@ async fn listing_failure_is_fatal() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("fatal");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let err = engine.run(Arc::clone(&progress), rx).await.unwrap_err();
@@ -487,7 +493,7 @@ async fn photos_listing_failure_is_fatal() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("fatal2");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let err = engine.run(Arc::clone(&progress), rx).await.unwrap_err();
@@ -507,7 +513,7 @@ async fn stalled_listing_times_out_is_fatal() {
     let target = temp_dir("stall-list");
     let mut c = client(&base);
     c = c.with_idle_timeout(Duration::from_millis(400));
-    let engine = SyncEngine::new(c, target.clone());
+    let engine = SyncEngine::new(c, native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
 
@@ -531,7 +537,7 @@ async fn empty_album_finishes_immediately() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("empty");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(Arc::clone(&progress), rx).await.unwrap();
@@ -560,7 +566,7 @@ async fn stalled_download_times_out_and_moves_on() {
     let target = temp_dir("stall");
     let mut c = client(&base);
     c = c.with_idle_timeout(Duration::from_millis(400));
-    let engine = SyncEngine::new(c, target.clone());
+    let engine = SyncEngine::new(c, native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
 
@@ -592,7 +598,7 @@ async fn cancel_interrupts_downloads_and_cleans_up() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("cancel");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (cancel_tx, cancel_rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
 
@@ -657,7 +663,7 @@ async fn repeated_server_names_get_parenthesized_suffixes() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("repeat");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(progress, rx).await.unwrap();
@@ -670,7 +676,7 @@ async fn repeated_server_names_get_parenthesized_suffixes() {
     );
 
     // Second run: both names + sizes match locally → nothing to download.
-    let engine2 = SyncEngine::new(client(&base), target.clone());
+    let engine2 = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx2, rx2) = cancel_channel();
     let progress2 = Arc::new(SyncProgress::new());
     let outcome2 = engine2.run(progress2, rx2).await.unwrap();
@@ -693,7 +699,7 @@ async fn large_download_reports_live_inflight_progress() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("inflight");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
 
@@ -740,7 +746,7 @@ async fn concurrent_downloads_all_land() {
     let (base, _server) = spawn_server(mock);
 
     let target = temp_dir("concurrent");
-    let engine = SyncEngine::new(client(&base), target.clone());
+    let engine = SyncEngine::new(client(&base), native_fs(&target));
     let (_tx, rx) = cancel_channel();
     let progress = Arc::new(SyncProgress::new());
     let outcome = engine.run(Arc::clone(&progress), rx).await.unwrap();

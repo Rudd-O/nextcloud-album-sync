@@ -135,10 +135,11 @@ What the script does:
    library crate — see *Code structure* below),
 2. `aapt2 link` of `android/AndroidManifest.xml` (the min/target SDK levels
    and the version come from the script / `Cargo.toml`),
-3. a minimal `classes.dex` — `d8` over an empty stub class generated
-   byte-for-byte by the script (Android's package scanner rejects APKs
-   with no code at all — "code is missing"; `NativeActivity` is a
-   framework class, so the dex only needs to exist),
+3. `classes.dex` — the Java helper classes under `android/java/`
+   (`Safer`, `PickerActivity`, `NativePicker`) compiled with ECJ
+   (downloaded once into `~/.cache/nextcloud-album-sync/ecj/`, overridable
+   with `ECJ_CACHE`) against the platform jar and converted with `d8`
+   (Android's package scanner rejects APKs with no code at all),
 4. the native lib into `lib/arm64-v8a/` and the stored (uncompressed)
    `classes.dex` at the APK root, then `zipalign` + `apksigner`.
 
@@ -168,20 +169,35 @@ Android-specific code matters:
   pure-Rust app. User-installed CA certificates are not visible to a
   pure-Rust app: a self-signed-certs Nextcloud needs the desktop build (or
   a future custom-roots option).
-* Storage: `MANAGE_EXTERNAL_STORAGE` ("All files access") — declared in the
-  manifest; the user grants it in Settings (a pure-Rust app cannot raise
-  the grant dialog). Once granted, `std::fs` works as on desktop. The
-  Storage Access Framework port is future work.
-* Folder picker: none on Android yet (`rfd` is desktop-only) — the target
-  folder is typed as a full path.
+* Storage: the `FileSystem` trait (`src/storage/mod.rs`) abstracts the
+  target folder — `NativeFs` (plain file I/O) on desktop, `SafFileSystem`
+  (`src/storage/saf.rs`, DocumentsProvider over JNI) on Android. The app
+  declares no storage permission at all: the SAF picker's persistable URI
+  grant authorizes the folder. Downloads stream into a `TargetWriter`
+  (a boxed `AsyncWrite`), so the engine is storage-agnostic.
+* Folder picker: Android uses the system SAF picker
+  (`ACTION_OPEN_DOCUMENT_TREE`), run by the translucent `PickerActivity`;
+  the picked tree URI comes back through the `NativePicker.onTreePicked`
+  JNI callback into an atomic flag the UI polls. Desktop keeps `rfd`.
+* Java layer (`android/java/com/ruddo/nextcloudalbumsync/`): `Safer`
+  (holds the tree URI; list/create/write/rename/delete through
+  `DocumentsContract`), `PickerActivity` (runs the picker, takes the
+  persistable grant, hands the URI to Rust), `NativePicker` (the JNI
+  callback). JNI-attached worker threads cannot resolve app classes on
+  their own, so `saf.rs` caches the app's `ClassLoader` at startup and
+  installs it per thread before every call.
+* UI theme: `src/theme.rs` (Android-only) applies a Material Design 3
+  dark palette — primary purple accents, filled pill buttons, elevated
+  surfaces — over the egui visuals; desktop keeps the egui defaults.
 
 Known limitations (v1):
 
 * arm64-v8a only (no armv7/x86_64).
 * The sync runs while the app is in the foreground; Android may kill
   backgrounded apps (no foreground service yet).
-* Force-killing the app can leave `.part` temp files behind (the clean
-  shutdown path runs when the activity is destroyed gracefully).
+* Force-killing the app can leave `.part` temp files behind (a hidden
+  `.<name>.<fileid>.part` document on SAF; the clean shutdown path runs
+  when the activity is destroyed gracefully).
 
 ## Tests
 
@@ -195,8 +211,9 @@ mismatches, download errors, fatal listing errors, timeouts, truncated
 transfers, cancellation, concurrency) against a mock Nextcloud server.
 
 The Android target is not covered by `cargo test` (no device or emulator in
-the loop): `./scripts/build-android.sh` is the local compile check, and the
-release pipeline builds the APK on every tag.
+the loop): `./scripts/build-android.sh` is the local compile check — it
+also compile-checks the Java helper layer (ECJ) — and the release pipeline
+builds the APK on every tag.
 
 ## Code structure
 
@@ -206,32 +223,42 @@ src/
   ui.rs              the single sync screen (egui) + the app entry points
                      (`run_app`; `android_main` for the Android cdylib)
   main.rs            thin desktop entry point
+  theme.rs           Material Design 3 dark palette (Android only)
   memories/
     link.rs          share-link parsing
     client.rs        Memories public album API client (list + stream)
+  storage/
+    mod.rs           `FileSystem` trait + target-writer types
+    native.rs        `NativeFs` — plain file I/O (desktop)
+    saf.rs           `SafFileSystem` — DocumentsProvider over JNI (Android)
   sync/
     cancel.rs        watch-channel cancellation (interrupts stalled downloads)
     engine.rs        sync orchestration, temp-file guards, atomic saves
     plan.rs          incremental diff (name+size) & deterministic name mapping
     progress.rs      atomic progress state shared with the UI thread
   sanitize.rs        FAT32/NTFS/ext4-safe file names
-  local.rs           local folder scanning
+  local.rs           target-folder scanning (over `FileSystem`)
 tests/
   integration.rs     end-to-end tests against a mock Memories server
 android/
-  AndroidManifest.xml  sideloaded-APK manifest (NativeActivity + permissions)
+  AndroidManifest.xml  sideloaded-APK manifest (NativeActivity +
+                       PickerActivity; INTERNET permission only)
+  java/com/ruddo/nextcloudalbumsync/
+    Safer.java         SAF document operations (list/create/write/rename/delete)
+    PickerActivity.java  runs the system folder picker, persists the grant
+    NativePicker.java    JNI callback: picked tree URI to Rust
 scripts/
   build-windows.sh   Windows x64 cross-build from Linux
-  build-android.sh   Android APK build (cargo + aapt2 + zipalign + apksigner)
+  build-android.sh   Android APK build (cargo + aapt2 + ecj + d8 + zipalign + apksigner)
   setup-android.sh   one-time SDK+NDK install into .android-sdk/
 ```
 
 Why the front end lives in the library crate: the Android build packages the
 lib's cdylib (bin targets cannot have `crate-type` set), and `android_main`
-must be exported from it. The core modules (`memories`, `sync`, `sanitize`,
-`local`) remain UI-free and testable without a display. The lib's
-`crate-type = ["cdylib", "lib"]` means desktop builds produce one extra
-(unused) `.so` alongside the executable.
+must be exported from it. The core modules (`memories`, `storage`, `sync`,
+`sanitize`, `local`) remain UI-free and testable without a display. The
+lib's `crate-type = ["cdylib", "lib"]` means desktop builds produce one
+extra (unused) `.so` alongside the executable.
 
 The sync runs on a dedicated worker thread with its own tokio runtime; the UI
 thread only polls atomic progress state, so the window stays responsive.

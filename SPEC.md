@@ -91,12 +91,18 @@ the second one gets saved as `A (1).mp4` on disk, and so on and so forth.
 On Android the app runs as a sideloaded APK (arm64). Platform differences
 from the desktop behavior above:
 
-* The target folder is entered as a full text path instead of being picked
-  with a directory-selection dialog (no picker yet; a Storage Access
-  Framework port is future work).
-* The app declares `MANAGE_EXTERNAL_STORAGE` ("All files access") and the
-  user grants it in Settings before the first sync; once granted, files
-  are listed and written through plain file I/O as on desktop.
+* The app requests no permissions at all beyond `INTERNET` (network): the
+  target folder is picked through the system Storage Access Framework
+  picker (`ACTION_OPEN_DOCUMENT_TREE`, launched by a translucent helper
+  activity), and the picker's persistable URI grant is what authorizes
+  reading and writing the folder — across app restarts.
+* The target folder is a SAF tree, not a filesystem path: listing,
+  creating, writing, renaming and deleting go through the document
+  provider (a small Java layer called over JNI). There is no path text
+  field; the folder is shown by the description the picker provides.
+* The UI uses a Material Design 3 dark palette (purple primary accents,
+  filled pill-shaped buttons, elevated surfaces) instead of the egui
+  default grays; the desktop UI keeps the egui defaults for now.
 * TLS trusts the Android system CA store; user-installed certificates are
   not visible to the pure-Rust app (a self-signed-certs server needs the
   desktop build, or a future custom-roots option).

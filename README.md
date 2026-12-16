@@ -102,13 +102,10 @@ confirmation). The app is not on any store and is signed with a
 self-made key — fine for sideloading; an update signed with a different
 key would require reinstalling.
 
-Before the first sync, grant the app **"All files access"**:
-*Settings → Apps → Nextcloud Album Sync → Files and media → All files
-access*. Android requires this special permission for writing into shared
-folders, and the app cannot raise the grant dialog itself. Then type the
-full path of the target folder in the app (e.g.
-`/storage/emulated/0/Download/Album`) — there is no folder picker on
-Android yet.
+The app needs no permissions beyond network access: the target folder is
+picked with the system folder picker ("Choose folder…"), and Android
+remembers the choice for the next sync — no "All files access" grant, no
+typed paths.
 
 Two Android caveats: the sync runs while the app is in the foreground
 (Android may stop it in the background), and only the system CA store is
@@ -144,16 +141,17 @@ supported.
 ### 2. Synchronize
 
 Start the app (instructions for your platform under *Downloading and
-running* above).  A window pops up with two fields:
+running* above).  A window pops up with the share-link field and the
+target-folder row:
 
-1. **Paste** the share link into the first field.
-2. **Select** the target folder — a directory picker on desktop; on
-   Android, type the full path into the field (see *Android (arm64)*
-   above).
+1. **Paste** the share link into the field.
+2. **Select** the target folder — a directory picker on desktop, the
+   system folder picker on Android (no permissions needed; see *Android
+   (arm64)* above).
 
-The **Synchronize** button below the fields stays disabled — with a hint
-about what is missing — until both are filled; the link and the folder are
-validated when you press it.
+The **Synchronize** button below stays disabled — with a hint about what
+is missing — until both are set; the link and the folder are validated
+when you press it.
 
 The app then lists the album and the target folder by name + size and
 downloads — from byte 0, no resume — only what is missing or whose size

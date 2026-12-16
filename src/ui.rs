@@ -7,13 +7,18 @@
 //! (see android/AndroidManifest.xml and scripts/build-android.sh). The
 //! desktop binary (`src/main.rs`) is a thin wrapper around [`run_app`].
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::memories::{MemoriesClient, parse_share_link};
+use crate::storage::SharedFileSystem;
+// Desktop-only: the native picker target, and the trait import the
+// concrete-type calls (`fs.describe()`) need. On Android the target is a
+// trait object, which resolves its methods without an import.
+#[cfg(not(target_os = "android"))]
+use crate::storage::{FileSystem, NativeFs};
 use crate::sync::cancel::{CancelSender, cancel_channel};
 use crate::sync::engine::{Outcome, SyncEngine};
 use crate::sync::progress::{Phase, ProgressSnapshot, SyncProgress};
@@ -34,10 +39,10 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
         Arc::new(std::sync::Mutex::new(None));
     let shutdown_for_app = Arc::clone(&shutdown);
 
-    // Android: keep a JNI handle to the activity so the back button can
-    // exit the app (see `ActivityHandle`).
+    // Android: JNI handle to the activity — back-button exit, the SAF
+    // folder picker and the persisted-tree state (see `AndroidBridge`).
     #[cfg(target_os = "android")]
-    let activity = options.android_app.as_ref().map(|app| ActivityHandle {
+    let bridge = options.android_app.as_ref().map(|app| AndroidBridge {
         vm: app.vm_as_ptr(),
         activity: app.activity_as_ptr(),
     });
@@ -46,11 +51,18 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
         "Nextcloud Album Sync",
         options,
         Box::new(move |_cc| {
+            #[cfg(target_os = "android")]
+            {
+                // Material Design 3 dark theme — the egui default reads as
+                // gray-on-gray (desktop keeps the default for now).
+                _cc.egui_ctx.set_visuals(crate::theme::m3_dark());
+            }
             #[allow(unused_mut)]
             let mut app = SyncApp::new(shutdown_for_app.clone());
             #[cfg(target_os = "android")]
             {
-                app.activity = activity;
+                app.bridge = bridge;
+                app.android_startup();
             }
             Ok(Box::new(app))
         }),
@@ -90,21 +102,21 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = run_app(options);
 }
 
-/// JNI handle for finishing the Android activity — the back-button exit
-/// path. Holds the raw `JavaVM` and `Activity` pointers taken from the
-/// `AndroidApp`; touched only from the event-loop thread that created it
-/// (hence the manual `Send`).
+/// JNI handle for the Android activity: back-button exit, the SAF folder
+/// picker and the persisted-tree state. Holds the raw `JavaVM` and
+/// `Activity` pointers taken from the `AndroidApp`; touched only from the
+/// event-loop thread that created it (hence the manual `Send`).
 #[cfg(target_os = "android")]
-pub struct ActivityHandle {
+pub struct AndroidBridge {
     vm: *mut std::ffi::c_void,
     activity: *mut std::ffi::c_void,
 }
 
 #[cfg(target_os = "android")]
-unsafe impl Send for ActivityHandle {}
+unsafe impl Send for AndroidBridge {}
 
 #[cfg(target_os = "android")]
-impl ActivityHandle {
+impl AndroidBridge {
     /// Finishes the activity: the event loop then ends and `run_app` runs
     /// its shutdown path (cancel any sync, wait for the worker) — the same
     /// clean exit as closing the window on desktop.
@@ -131,6 +143,36 @@ impl ActivityHandle {
             eprintln!("failed to finish the Android activity: {e:?}");
         }
     }
+
+    /// Opens the system SAF folder picker (the transparent `PickerActivity`).
+    fn launch_picker(&self) -> jni::errors::Result<()> {
+        crate::storage::saf::launch_picker(self.vm, self.activity)
+    }
+
+    /// The persisted tree URI, if a folder was picked before.
+    fn saved_tree(&self) -> jni::errors::Result<Option<String>> {
+        crate::storage::saf::saved_tree(self.vm)
+    }
+}
+
+/// Set by the JNI callback below when the system folder picker returned a
+/// tree; polled by the UI thread in `logic`.
+#[cfg(target_os = "android")]
+static PICK_RESULT: AtomicBool = AtomicBool::new(false);
+
+/// JNI callback for `NativePicker.onTreePicked` (declared in
+/// android/java/…, called by `PickerActivity` on the Android main thread
+/// after the tree URI and its persistable permission were stored). The raw
+/// pointer arguments are never touched: the URI already lives on the Java
+/// side (`Safer.setTree`), the callback only wakes the UI.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ruddo_nextcloudalbumsync_NativePicker_onTreePicked(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    _uri: *mut std::ffi::c_void,
+) {
+    PICK_RESULT.store(true, SeqCst);
 }
 
 /// Handle to a running sync, published to the entry point (`run_app`) so
@@ -152,7 +194,11 @@ enum Screen {
 
 pub struct SyncApp {
     share_url: String,
-    target_dir: Option<PathBuf>,
+    /// The sync target: a native folder (desktop) or a SAF tree (Android).
+    target: Option<SharedFileSystem>,
+    /// Cached human-readable description of the target (the SAF one is a
+    /// content-provider query — never re-fetched per frame).
+    target_desc: Option<String>,
     input_error: Option<String>,
     screen: Screen,
 
@@ -168,16 +214,18 @@ pub struct SyncApp {
     /// Shared with `main` for shutdown-on-close.
     shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>,
 
-    /// Android: JNI handle for finishing the activity (back-button exit).
+    /// Android: JNI handle to the activity (back button, folder picker,
+    /// persisted SAF tree).
     #[cfg(target_os = "android")]
-    activity: Option<ActivityHandle>,
+    bridge: Option<AndroidBridge>,
 }
 
 impl SyncApp {
     pub fn new(shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>) -> Self {
         Self {
             share_url: String::new(),
-            target_dir: None,
+            target: None,
+            target_desc: None,
             input_error: None,
             screen: Screen::Input,
             progress: Arc::new(SyncProgress::new()),
@@ -186,21 +234,98 @@ impl SyncApp {
             rate: TransferRate::default(),
             shutdown,
             #[cfg(target_os = "android")]
-            activity: None,
+            bridge: None,
         }
     }
 
-    /// Opens the native directory-selection dialog (desktop only — Android
-    /// has no picker yet; the target folder is typed as a path there, see
-    /// `ui_input`).
-    #[cfg(not(target_os = "android"))]
+    /// Opens the folder selection: the native dialog on desktop, the
+    /// system SAF picker on Android (the picker's persistable grant is
+    /// what authorizes the access — no storage permission is involved).
     fn pick_target_folder(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new()
-            .set_title("Select target folder for synchronization")
-            .pick_folder()
+        #[cfg(target_os = "android")]
         {
-            self.target_dir = Some(dir);
-            self.input_error = None;
+            let launched = self.bridge.as_ref().map(|b| b.launch_picker());
+            match launched {
+                Some(Ok(())) => self.input_error = None,
+                Some(Err(e)) => {
+                    self.input_error = Some(format!("cannot open the folder picker: {e}"))
+                }
+                None => self.input_error = Some("the folder picker is unavailable".into()),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Select target folder for synchronization")
+                .pick_folder()
+            {
+                match NativeFs::new(dir) {
+                    Ok(fs) => {
+                        self.target_desc = Some(fs.describe());
+                        self.target = Some(Arc::new(fs));
+                        self.input_error = None;
+                    }
+                    Err(e) => self.input_error = Some(e),
+                }
+            }
+        }
+    }
+
+    /// Android: initialise the Java side (class-loader cache, `Safer.init`)
+    /// and restore the previously picked folder, if the grant is still held.
+    #[cfg(target_os = "android")]
+    fn android_startup(&mut self) {
+        let Some(bridge) = self.bridge.as_ref() else {
+            return;
+        };
+        if let Err(e) = crate::storage::saf::java_init(bridge.vm, bridge.activity) {
+            eprintln!("SAF init failed: {e:?}");
+            return;
+        }
+        match bridge.saved_tree() {
+            Ok(Some(_uri)) => {
+                let fs: SharedFileSystem =
+                    Arc::new(crate::storage::saf::SafFileSystem::new(bridge.vm));
+                match fs.validate() {
+                    Ok(()) => {
+                        self.target_desc = Some(fs.describe());
+                        self.target = Some(fs);
+                    }
+                    Err(e) => self.input_error = Some(e),
+                }
+            }
+            // Nothing picked yet — the "Choose folder…" button says so.
+            Ok(None) => {}
+            Err(e) => eprintln!("cannot read the saved folder: {e:?}"),
+        }
+    }
+
+    /// Android: adopt the folder the system picker returned — the Java side
+    /// already stored it together with its persistable permission
+    /// (`PickerActivity` → `Safer.setTree`); the JNI callback only woke us.
+    #[cfg(target_os = "android")]
+    fn on_tree_picked(&mut self) {
+        let picked = self.bridge.as_ref().and_then(|b| b.saved_tree().ok());
+        match picked.flatten() {
+            Some(_uri) => {
+                let Some(bridge) = self.bridge.as_ref() else {
+                    return;
+                };
+                let fs: SharedFileSystem =
+                    Arc::new(crate::storage::saf::SafFileSystem::new(bridge.vm));
+                match fs.validate() {
+                    Ok(()) => {
+                        self.target_desc = Some(fs.describe());
+                        self.target = Some(fs);
+                        self.input_error = None;
+                    }
+                    Err(e) => self.input_error = Some(e),
+                }
+            }
+            None => {
+                self.input_error =
+                    Some("Cannot read the selected folder — pick it again.".to_string())
+            }
         }
     }
 
@@ -217,14 +342,13 @@ impl SyncApp {
             }
         };
 
-        // 2. The target folder.
-        let Some(target) = self.target_dir.clone() else {
+        // 2. The sync target — selected, and still usable?
+        let Some(target) = self.target.clone() else {
             self.input_error = Some("Please select a target folder for synchronization.".into());
             return;
         };
-        if !target.is_dir() {
-            self.input_error =
-                Some(format!("Target folder does not exist: {}", target.display()));
+        if let Err(e) = target.validate() {
+            self.input_error = Some(format!("Target folder is not usable: {e}"));
             return;
         }
 
@@ -319,14 +443,21 @@ impl eframe::App for SyncApp {
     /// Runs before every UI pass (also while the window is hidden): poll the
     /// worker and keep repainting while a sync is in flight.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Android: the back button exits the app through the same clean
-        // path as closing the window on desktop — finish the activity,
-        // which ends the event loop; `run_app` then cancels any running
-        // sync and waits for the worker.
         #[cfg(target_os = "android")]
-        if let Some(handle) = &self.activity {
-            if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
-                handle.finish();
+        {
+            // The back button exits the app through the same clean path as
+            // closing the window on desktop — finish the activity, which
+            // ends the event loop; `run_app` then cancels any running sync
+            // and waits for the worker.
+            if let Some(handle) = &self.bridge {
+                if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
+                    handle.finish();
+                }
+            }
+            // The system folder picker returned a tree (the JNI callback
+            // flipped the flag): adopt it.
+            if PICK_RESULT.swap(false, SeqCst) {
+                self.on_tree_picked();
             }
         }
 
@@ -386,58 +517,35 @@ impl SyncApp {
         ui.add_space(10.0);
 
         // Field 2: the target folder. Desktop picks it with the native
-        // dialog; Android has no picker yet (SAF porting is future work),
-        // so the full path is typed — that requires the "All files access"
-        // (MANAGE_EXTERNAL_STORAGE) permission granted in Settings.
+        // dialog; Android with the system Storage Access Framework picker
+        // (no permissions — the picker's grant authorizes the access).
         ui.label("Target folder for synchronization:");
-        #[cfg(target_os = "android")]
-        {
-            ui.weak(
-                "Grant “All files access” (Settings → Apps → Nextcloud Album \
-                 Sync → Files and media), then type the full folder path.",
-            );
-            ui.add_space(4.0);
-            let mut path = self
-                .target_dir
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut path)
-                        .hint_text("/storage/emulated/0/Download/Album"),
-                )
-                .changed()
-            {
-                // Store exactly what was typed (round-trips into the field
-                // without cursor jumps); emptiness is checked trimmed.
-                self.target_dir = if path.trim().is_empty() {
-                    None
-                } else {
-                    Some(std::path::PathBuf::from(path.as_str()))
-                };
+        ui.horizontal(|ui| {
+            let label = if self.target.is_some() {
+                "Change folder…"
+            } else {
+                "Choose folder…"
+            };
+            if ui.button(label).clicked() {
+                self.pick_target_folder();
             }
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            ui.horizontal(|ui| {
-                if ui.button("Select folder…").clicked() {
-                    self.pick_target_folder();
+            match &self.target_desc {
+                Some(desc) => {
+                    ui.label(egui::RichText::new(desc.clone()).monospace());
                 }
-                match &self.target_dir {
-                    Some(path) => {
-                        ui.label(egui::RichText::new(path.display().to_string()).monospace());
-                    }
-                    None => {
-                        ui.weak("no folder selected");
-                    }
+                None => {
+                    ui.weak("no folder selected");
                 }
-            });
-        }
+            }
+        });
         ui.add_space(18.0);
 
         if let Some(err) = &self.input_error {
-            ui.colored_label(egui::Color32::from_rgb(220, 60, 50), err);
+            #[cfg(target_os = "android")]
+            let err_color = crate::theme::ERROR;
+            #[cfg(not(target_os = "android"))]
+            let err_color = egui::Color32::from_rgb(220, 60, 50);
+            ui.colored_label(err_color, err);
             ui.add_space(8.0);
         }
 
@@ -465,7 +573,7 @@ impl SyncApp {
     /// Whether both required inputs are present — the enable gate for the
     /// Synchronize button.
     fn sync_inputs_ready(&self) -> bool {
-        self.target_dir.is_some() && !self.share_url.trim().is_empty()
+        self.target.is_some() && !self.share_url.trim().is_empty()
     }
 
     /// The progress state: progress bar (where the button was), labels and
@@ -539,6 +647,17 @@ impl SyncApp {
         if !snap.errors.is_empty() {
             ui.add_space(10.0);
             egui::Frame::group(ui.style()).show(ui, |ui| {
+                // `.color()` wins over `.strong()` in egui's text-color
+                // resolution, so on Android the heading stays readable:
+                // `.strong()` alone would pick up the pressed-button
+                // foreground (dark on a dark container).
+                #[cfg(target_os = "android")]
+                ui.label(
+                    egui::RichText::new("Errors")
+                        .color(crate::theme::PRIMARY)
+                        .strong(),
+                );
+                #[cfg(not(target_os = "android"))]
                 ui.label(egui::RichText::new("Errors").strong());
                 egui::ScrollArea::vertical()
                     .max_height(160.0)
@@ -694,6 +813,7 @@ fn fmt_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::NativeFs;
 
     #[test]
     fn byte_formatting() {
@@ -760,7 +880,7 @@ mod tests {
         assert!(!app.sync_inputs_ready(), "whitespace is not a link");
         app.share_url = "https://cloud.example.com/apps/memories/a/tok".to_string();
         assert!(!app.sync_inputs_ready(), "still no target folder");
-        app.target_dir = Some(std::path::PathBuf::from("/tmp"));
+        app.target = Some(Arc::new(NativeFs::new(std::env::temp_dir()).unwrap()));
         assert!(app.sync_inputs_ready(), "both inputs present");
     }
 

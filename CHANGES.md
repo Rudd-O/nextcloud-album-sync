@@ -5,16 +5,29 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Android: the app now requests no permissions at all beyond `INTERNET` —
+the target folder is picked through the system Storage Access Framework
+picker (`ACTION_OPEN_DOCUMENT_TREE`, run by a translucent
+`PickerActivity`), and the picker's persistable URI grant authorizes the
+folder across restarts; the typed-path field is gone. File operations go
+through a new `FileSystem` trait (`src/storage/`): `NativeFs` (plain file
+I/O) on desktop, `SafFileSystem` (DocumentsProvider over a JNI Java layer
+under `android/java/`) on Android; downloads stream into a boxed
+`AsyncWrite` sink, so the engine is storage-agnostic. The selected tree is
+restored at startup.
+
+Android: Material Design 3 dark theme (`src/theme.rs`, Android-only for
+now) — purple primary accents, filled pill-shaped buttons, elevated
+surfaces, styled text fields and progress bar — replacing the egui
+default grays. Desktop UI polish is future work.
+
 Android: the app now builds as a sideloaded arm64 APK — toolchain via
 `scripts/setup-android.sh` (into the gitignored `.android-sdk/`), build via
 `scripts/build-android.sh`; the release pipeline attaches
-`nextcloud-album-sync-<version>-android-arm64.apk`. The APK declares
-`MANAGE_EXTERNAL_STORAGE` ("All files access", granted in Settings) and
-takes the target folder as a typed path (no picker yet; a Storage Access
-Framework port is future work). Android TLS: reqwest/rustls with the `ring`
-provider, roots read from the Android system CA store (the JVM-based
-platform verifier cannot run in a pure-Rust app). The sync runs while the
-app is in the foreground.
+`nextcloud-album-sync-<version>-android-arm64.apk`. Android TLS: reqwest/
+rustls with the `ring` provider, roots read from the Android system CA
+store (the JVM-based platform verifier cannot run in a pure-Rust app). The
+sync runs while the app is in the foreground.
 
 Structure: the egui front end moved into the library crate (`src/ui.rs`,
 entry points `run_app` / `android_main`) because the Android build packages
@@ -39,8 +52,9 @@ run a sync, what to expect.
 
 Android APK fix: the packaged APK carried no classes.dex, and Android's
 package scanner rejects code-less APKs ("INSTALL_FAILED_INVALID_APK: ...
-base.apk code is missing"); build-android.sh now generates a minimal
-stub dex with d8 and stores it uncompressed at the APK root.
+base.apk code is missing"); build-android.sh now compiles the Java helper
+classes with ECJ, converts them with `d8`, and stores the resulting
+`classes.dex` uncompressed at the APK root.
 
 Android: the back button now exits the app — the key reaches egui as
 `Key::BrowserBack` but nothing handled it; the app now finishes the

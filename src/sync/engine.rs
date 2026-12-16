@@ -2,13 +2,16 @@
 //! progress + errors to the UI thread.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use futures::StreamExt;
 
 use crate::local::scan_local;
 use crate::memories::{MemoriesClient, MemoriesError, RemoteFile};
+use crate::storage::{SharedFileSystem, TargetWriter};
 
 use super::cancel::CancelReceiver;
 use super::plan::{PlannedFile, plan_sync};
@@ -51,15 +54,15 @@ pub struct Outcome {
     pub cancelled: bool,
 }
 
-/// Runs one incremental sync of a Memories album into a local folder.
+/// Runs one incremental sync of a Memories album into a sync target.
 pub struct SyncEngine {
     client: MemoriesClient,
-    target: PathBuf,
+    fs: SharedFileSystem,
 }
 
 impl SyncEngine {
-    pub fn new(client: MemoriesClient, target: PathBuf) -> Self {
-        Self { client, target }
+    pub fn new(client: MemoriesClient, fs: SharedFileSystem) -> Self {
+        Self { client, fs }
     }
 
     /// Runs the full sync.
@@ -95,8 +98,8 @@ impl SyncEngine {
             });
         }
 
-        // ---- Phase 2: list the local target folder (fatal on error) ----
-        let local: HashMap<String, u64> = match scan_local(&self.target) {
+        // ---- Phase 2: list the sync target (fatal on error) ----
+        let local: HashMap<String, u64> = match scan_local(&*self.fs) {
             Ok(files) => files,
             Err(e) => {
                 let msg = format!("failed to read the target folder: {e}");
@@ -119,13 +122,12 @@ impl SyncEngine {
         let mut downloads = futures::stream::iter(plan.downloads)
             .map(|planned| {
                 let client = self.client.clone();
-                let target = self.target.clone();
+                let fs = Arc::clone(&self.fs);
                 let cancel = cancel.clone();
                 let progress = Arc::clone(&progress);
                 async move {
                     let remote_name = planned.remote.name.clone();
-                    let result =
-                        download_one(&client, &target, &planned, &cancel, &progress).await;
+                    let result = download_one(&client, &fs, &planned, &cancel, &progress).await;
                     (remote_name, result)
                 }
             })
@@ -178,13 +180,13 @@ impl SyncEngine {
 /// 1. stream the bytes into a temporary file (hidden `.<name>.<fileid>.part`),
 ///    reporting every received chunk into an in-flight progress guard,
 /// 2. verify the transferred size,
-/// 3. atomically rename it to the final name.
+/// 3. rename it to the final name.
 ///
 /// On any failure (including cancellation) the temp file is removed and the
 /// in-flight guard releases its byte contribution.
 async fn download_one(
     client: &MemoriesClient,
-    target: &Path,
+    fs: &SharedFileSystem,
     planned: &PlannedFile,
     cancel: &CancelReceiver,
     progress: &Arc<SyncProgress>,
@@ -193,59 +195,79 @@ async fn download_one(
         return Err(MemoriesError::Cancelled);
     }
 
-    let final_path = target.join(&planned.local_name);
-    let tmp_path =
-        target.join(format!(".{}.{}.part", planned.local_name, planned.remote.fileid));
-
-    let mut guard = TempFileGuard::new(&tmp_path);
+    let tmp_name = format!(".{}.{}.part", planned.local_name, planned.remote.fileid);
+    let mut guard = TempFileGuard::new(Arc::clone(fs), tmp_name.clone());
     let mut inflight = SyncProgress::guard_inflight(progress);
 
-    let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
-        MemoriesError::Network(format!(
-            "cannot create {}: {e}",
-            tmp_path.display()
-        ))
-    })?;
+    let sink: TargetWriter = fs
+        .create(&tmp_name)
+        .await
+        .map_err(MemoriesError::Network)?;
 
-    let written = client
-        .download_to(&planned.remote, &mut file, cancel, |n| inflight.add(n))
-        .await?;
+    let written = {
+        // `out` owns the pinned sink and is dropped at the end of this
+        // block: the native file handle / SAF output stream is closed
+        // before the rename (an open handle can block a rename, and the
+        // SAF provider holds the stream until it is closed).
+        let mut out = AnySink(Box::pin(sink));
+        let written = client
+            .download_to(&planned.remote, &mut out, cancel, |n| inflight.add(n))
+            .await?;
+        // Verify completeness (only possible when the server reported a size).
+        if planned.remote.size > 0 && written != planned.remote.size {
+            return Err(MemoriesError::Network(format!(
+                "'{}' arrived incomplete: {} of {} bytes",
+                planned.remote.name, written, planned.remote.size
+            )));
+        }
+        use tokio::io::AsyncWriteExt;
+        out.flush().await.ok();
+        written
+    };
 
-    // Verify completeness (only possible when the server reported a size).
-    if planned.remote.size > 0 && written != planned.remote.size {
-        return Err(MemoriesError::Network(format!(
-            "'{}' arrived incomplete: {} of {} bytes",
-            planned.remote.name, written, planned.remote.size
-        )));
-    }
-
-    use tokio::io::AsyncWriteExt;
-    file.flush().await.ok();
-    // On Windows an open handle blocks renaming, so close the file first.
-    drop(file);
-
-    tokio::fs::rename(&tmp_path, &final_path).await.map_err(|e| {
-        MemoriesError::Network(format!(
-            "cannot save to {}: {e}",
-            final_path.display()
-        ))
-    })?;
+    fs.rename(&tmp_name, &planned.local_name)
+        .map_err(|e| {
+            MemoriesError::Network(format!("cannot save to {}: {e}", planned.local_name))
+        })?;
 
     guard.commit();
     Ok(written)
 }
 
+/// Owns the pinned sink so the generic `download_to` can consume it.
+struct AnySink(Pin<TargetWriter>);
+
+impl tokio::io::AsyncWrite for AnySink {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.get_mut().0.as_mut().poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().0.as_mut().poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().0.as_mut().poll_shutdown(cx)
+    }
+}
+
 /// Deletes the temp file on drop unless [`TempFileGuard::commit`] was called.
 /// This makes aborted/cancelled downloads leave no partial files behind.
 struct TempFileGuard {
-    path: PathBuf,
+    fs: SharedFileSystem,
+    name: String,
     committed: bool,
 }
 
 impl TempFileGuard {
-    fn new(path: &Path) -> Self {
+    fn new(fs: SharedFileSystem, name: String) -> Self {
         Self {
-            path: path.to_path_buf(),
+            fs,
+            name,
             committed: false,
         }
     }
@@ -258,7 +280,7 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if !self.committed {
-            let _ = std::fs::remove_file(&self.path);
+            let _ = self.fs.remove(&self.name);
         }
     }
 }
@@ -266,22 +288,24 @@ impl Drop for TempFileGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::NativeFs;
 
     #[test]
     fn temp_guard_removes_file_until_committed() {
         let dir = std::env::temp_dir().join(format!("ncas-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let fs: SharedFileSystem = Arc::new(NativeFs::new(&dir).unwrap());
         let tmp = dir.join("x.part");
 
         {
-            let _g = TempFileGuard::new(&tmp);
+            let _g = TempFileGuard::new(Arc::clone(&fs), "x.part".to_string());
             std::fs::write(&tmp, b"partial").unwrap();
             assert!(tmp.exists());
         } // drop without commit
         assert!(!tmp.exists(), "temp file should be removed on drop");
 
         {
-            let mut g = TempFileGuard::new(&tmp);
+            let mut g = TempFileGuard::new(Arc::clone(&fs), "x.part".to_string());
             std::fs::write(&tmp, b"complete").unwrap();
             g.commit();
         } // drop with commit

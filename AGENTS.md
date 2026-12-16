@@ -14,7 +14,10 @@ one-way *incremental* synchronization of a Nextcloud Memories album
 the album and the target folder by name + size, downloads only the
 mismatches (from byte 0, no resume), saves them under FAT32 / NTFS /
 ext4-safe names, and shows live progress, transfer rate and ETA while it
-runs. Built with egui (`eframe`, glow backend). Desktop TLS via
+runs. On Android the target folder is a Storage Access Framework tree
+picked through the system picker — the app requests no storage permissions
+at all — and the UI uses a Material Design 3 dark palette. Built with egui
+(`eframe`, glow backend). Desktop TLS via
 `native-tls` (schannel on Windows, OpenSSL on Linux), so a Windows build
 needs only a linker, no OpenSSL; Android uses `rustls` with roots read
 from the Android system CA store (see `Developer.md`).
@@ -38,24 +41,32 @@ from the Android system CA store (see `Developer.md`).
 
 - `src/lib.rs` + `src/ui.rs` — the library: the UI-free core
   (`sanitize` — FAT32 / NTFS / ext4-safe file names, `memories` —
-  share-link parsing + the public Memories album API client, `sync` —
-  incremental plan, engine, progress counters, cancellation, `local` —
-  target-folder scanning) plus the `ui` module (the single sync screen,
-  egui) and the app entry points (`run_app`; `android_main` for the
-  Android cdylib). The front end lives in the library crate because the
-  Android build packages the lib's cdylib.
+  share-link parsing + the public Memories album API client, `storage` —
+  the `FileSystem` trait for the target folder: `native` plain file I/O
+  and, Android-only, `saf` over the Storage Access Framework via JNI,
+  `sync` — incremental plan, engine, progress counters, cancellation,
+  `local` — target-folder scanning on top of `storage`, `theme` — the
+  Android-only Material Design 3 palette) plus the `ui` module (the
+  single sync screen, egui) and the app entry points (`run_app`;
+  `android_main` for the Android cdylib). The front end lives in the
+  library crate because the Android build packages the lib's cdylib.
 - `src/main.rs` — the thin desktop entry point.
 - `tests/integration.rs` — end-to-end sync tests against a mock Memories
   server; no network access needed.
 - `android/AndroidManifest.xml`, `scripts/setup-android.sh`,
   `scripts/build-android.sh` — the Android APK build (see `Developer.md`).
+- `android/java/com/ruddo/nextcloudalbumsync/` — the Java helpers the APK
+  packages: `Safer` (SAF document operations), `PickerActivity` (the
+  system folder picker + persistable URI grant), `NativePicker` (the JNI
+  callback); compiled with ECJ + `d8` by `scripts/build-android.sh`.
 
 ## Standards
 
-- The core modules (`memories`, `sync`, `sanitize`, `local`) stay UI-free
-  and testable without a display; the egui front end (`src/ui.rs`) lives
-  in the library crate because the Android build packages the lib's
-  cdylib, and the desktop binary is a thin wrapper around it.
+- The core modules (`memories`, `storage`, `sync`, `sanitize`, `local`)
+  stay UI-free and testable without a display; the egui front end
+  (`src/ui.rs`) lives in the library crate because the Android build
+  packages the lib's cdylib, and the desktop binary is a thin wrapper
+  around it.
 - Progress state is atomic (`SyncProgress`) so the UI thread never blocks
   on the sync worker; in-flight bytes are tracked per download with an
   RAII guard.
