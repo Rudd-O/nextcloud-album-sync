@@ -32,3 +32,7 @@ placeholder.
 Documentation: developer documentation (building, tests, code structure)
 moved out of `README.md` into the new `Developer.md`; the README gained the
 "Downloading and running" install instructions and now links to it.
+
+README: the "How it works" and "Using it" sections were merged into a
+single "Using it" section ordered for the end user — get the share link,
+run a sync, what to expect.

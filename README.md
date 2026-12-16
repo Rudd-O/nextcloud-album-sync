@@ -28,56 +28,6 @@ This app solves that problem.  You can just give a copy of this app to them,
 ask them to run it, paste an album link, then select the folder where they
 want the photos and videos to be downloaded to.
 
-## How it works
-
-After downloading the app (from the [Releases page](https://github.com/Rudd-O/nextcloud-album-sync/releases) — see *Downloading and running* below), you can run the app.
-A window pops up.  You can then:
-
-1. **Paste** the Memories album share link
-   (`https://<server>/apps/memories/a/<token>`).
-2. **Select** the target folder for synchronization.
-3. Press **Synchronize**.
-
-The app then:
-
-* lists every file of the album (name + size) through the Memories public
-  album API,
-* lists the files already present in the target folder (name + size),
-* downloads — from byte 0, no resume — every album file whose name or size
-  does not match the local copy, and saves it under the remote file name,
-* shows live progress (files synced / total, bytes present / total album
-  bytes, files remaining) in a progress bar,
-* logs every non-fatal error (a failed single download never interrupts the
-  rest of the sync) into a text box that only appears when an error occurred,
-* finishes with the progress bar at 100% and a clear *Download finished*
-  indication (the animation stops).
-
-Fatal errors (album listing, target-folder inspection) stop the sync and are
-logged the same way.
-
-Additional guarantees:
-
-* **Safe file names** — remote names are sanitized to be valid on FAT32 /
-  NTFS / ext4 (forbidden characters replaced, trailing dots/spaces removed,
-  reserved Windows device names prefixed, 255-byte limit). Repeated or
-  colliding names get unique ` (1)`, ` (2)`, … suffixes before the
-  extension (`A.mp4`, `A (1).mp4`, …), assigned deterministically so
-  re-runs stay incremental.
-* **Network timeouts** — if no data arrives for 30 s during a listing or a
-  download, that request is abandoned and the app moves on.
-* **Live progress on large files** — the bar tracks bytes received by
-  in-flight downloads (done + in-flight), not just completed files, so a
-  1 GB video shows continuous motion instead of a frozen bar; the UI
-  repaints at ~7 Hz while syncing and shows a smoothed transfer rate
-  (2 s exponential moving average) and an ETA (remaining bytes ÷ current
-  rate) inside the bar, e.g. `34% · 78.4 MiB/s · ETA 4m10s`.
-* **Clean shutdown** — closing the window interrupts all in-flight downloads
-  immediately (partial `.part` temp files are removed; completed files are
-  renamed atomically, so no half-written files are ever left behind) and the
-  process exits.
-* **Incremental** — re-running the sync only fetches files that are missing
-  or whose size changed.
-
 ## Downloading and running
 
 Prebuilt binaries for all platforms are attached to every
@@ -175,21 +125,64 @@ suite, and the code structure: see **[Developer.md](Developer.md)**.
 
 ## Using it
 
-1. In Nextcloud Memories, open the album → *Share* → enable the public link
-   and **copy the link** (it looks like
-   `https://cloud.example.com/apps/memories/a/AbCdEf123`).
-2. Start the app, paste the link, pick a target folder, press *Synchronize*.
+The app needs exactly two things: the album's **public share link** and a
+folder on your device.  Then it's two steps.
 
-Notes:
+### 1. Get the share link
 
-* Only Memories **album** share links are supported
-  (`.../apps/memories/a/<token>`), including Nextcloud installs under a
-  sub-directory (`.../index.php/apps/memories/a/<token>`). Files-app public
-  link shares (`/s/<token>`) are rejected with a hint.
-* Files are matched by **name + size**; a local file that matches both is
-  never re-downloaded.
-* The share link must stay valid (not expired / password-protected links are
-  not supported).
+If the album was shared with you, ask the sharer for the public link.  If
+it's your album: open it in Nextcloud Memories → *Share* → enable the
+public link and **copy the link**.  It looks like
+`https://cloud.example.com/apps/memories/a/AbCdEf123`.
+
+Only Memories **album** share links are supported, including Nextcloud
+installs under a sub-directory (`.../index.php/apps/memories/a/<token>`);
+Files-app public link shares (`/s/<token>`) are rejected with a hint.  The
+link must stay valid — expired or password-protected links are not
+supported.
+
+### 2. Synchronize
+
+Start the app (instructions for your platform under *Downloading and
+running* above).  A window pops up with two fields:
+
+1. **Paste** the share link into the first field.
+2. **Select** the target folder — a directory picker on desktop; on
+   Android, type the full path into the field (see *Android (arm64)*
+   above).
+
+The **Synchronize** button below the fields stays disabled — with a hint
+about what is missing — until both are filled; the link and the folder are
+validated when you press it.
+
+The app then lists the album and the target folder by name + size and
+downloads — from byte 0, no resume — only what is missing or whose size
+changed.  A progress bar shows the files synced and the bytes done out of
+the album totals, plus the percentage, a smoothed transfer rate and an ETA
+(e.g. `34% · 78.4 MiB/s · ETA 4m10s`); it keeps moving even during one big
+video, because it tracks in-flight bytes, not just completed files.  A
+single failed download never interrupts the rest of the sync: non-fatal
+errors are logged into a text box that only appears when an error occurred;
+fatal errors (album listing, target-folder inspection) stop the sync and
+are logged the same way.  The sync ends with the progress bar at 100% and
+a clear *Download finished* indication.
+
+When the album grows, run the app again with the same link and folder:
+only the new or changed files are downloaded.
+
+### What to expect
+
+* **Safe file names** — remote names are sanitized to be valid on FAT32 /
+  NTFS / ext4 (forbidden characters replaced, trailing dots/spaces removed,
+  reserved Windows device names prefixed, 255-byte limit).  Repeated or
+  colliding names get unique ` (1)`, ` (2)`, … suffixes before the
+  extension (`A.mp4`, `A (1).mp4`, …), assigned deterministically so
+  re-runs stay incremental.
+* **Stalled requests give up** — if no data arrives for 30 s during a
+  listing or a download, that request is abandoned and the app moves on.
+* **Closing the window is safe** — in-flight downloads are interrupted
+  immediately, partial `.part` temp files are removed, and completed files
+  are renamed atomically, so no half-written files are ever left behind.
 
 ## License
 
