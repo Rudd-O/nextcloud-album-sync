@@ -35,8 +35,10 @@ Additional guarantees:
 
 * **Safe file names** — remote names are sanitized to be valid on FAT32 /
   NTFS / ext4 (forbidden characters replaced, trailing dots/spaces removed,
-  reserved Windows device names prefixed, 255-byte limit, deterministic
-  collision suffixes), so clients never hit invalid-file-name errors.
+  reserved Windows device names prefixed, 255-byte limit). Repeated or
+  colliding names get unique ` (1)`, ` (2)`, … suffixes before the
+  extension (`A.mp4`, `A (1).mp4`, …), assigned deterministically so
+  re-runs stay incremental.
 * **Network timeouts** — if no data arrives for 30 s during a listing or a
   download, that request is abandoned and the app moves on.
 * **Clean shutdown** — closing the window interrupts all in-flight downloads

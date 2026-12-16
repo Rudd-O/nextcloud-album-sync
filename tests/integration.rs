@@ -643,6 +643,44 @@ async fn cancel_interrupts_downloads_and_cleans_up() {
 }
 
 #[tokio::test]
+async fn repeated_server_names_get_parenthesized_suffixes() {
+    // SPEC.md: an album listing two `A.mp4` must save them as `A.mp4` and
+    // `A (1).mp4` — and a re-run must recognize both (incremental stability).
+    let days = r#"[{"dayid":1,"count":2}]"#;
+    let photos = r#"[
+        {"fileid":91,"basename":"A.mp4","size":3},
+        {"fileid":92,"basename":"A.mp4","size":4}
+    ]"#;
+    let mut mock = Mock::new(days, photos);
+    mock.files.insert(91, FileBehavior::Bytes(vec![1u8; 3]));
+    mock.files.insert(92, FileBehavior::Bytes(vec![2u8; 4]));
+    let (base, _server) = spawn_server(mock);
+
+    let target = temp_dir("repeat");
+    let engine = SyncEngine::new(client(&base), target.clone());
+    let (_tx, rx) = cancel_channel();
+    let progress = Arc::new(SyncProgress::new());
+    let outcome = engine.run(progress, rx).await.unwrap();
+
+    assert_eq!(outcome.downloaded_files, 2);
+    assert_eq!(std::fs::read(target.join("A.mp4")).unwrap(), vec![1u8; 3]);
+    assert_eq!(
+        std::fs::read(target.join("A (1).mp4")).unwrap(),
+        vec![2u8; 4]
+    );
+
+    // Second run: both names + sizes match locally → nothing to download.
+    let engine2 = SyncEngine::new(client(&base), target.clone());
+    let (_tx2, rx2) = cancel_channel();
+    let progress2 = Arc::new(SyncProgress::new());
+    let outcome2 = engine2.run(progress2, rx2).await.unwrap();
+    assert_eq!(outcome2.downloaded_files, 0);
+    assert_eq!(outcome2.downloaded_bytes, 0);
+
+    std::fs::remove_dir_all(&target).ok();
+}
+
+#[tokio::test]
 async fn concurrent_downloads_all_land() {
     // 12 files, concurrency 4: everything must arrive.
     let mut names = Vec::new();

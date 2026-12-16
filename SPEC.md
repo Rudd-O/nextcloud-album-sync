@@ -58,3 +58,9 @@ app should move on).
 
 Sync *download* errors are not fatal, and they should not interrupt the whole download process,
 but file listing and info gathering requests should be fatal (and logged as per the previous section).
+
+**Conflict resolution when two file names repeat on the server side:** it is possible for a Nextcloud
+album to contain two different files with the same name.  In this case, the application should
+generate unique file names for the second, third, fourth (and so on) files that have the same name,
+such that if an album lists two `A.mp4` and `A.mp4`, the first file gets saved as `A.mp4` on disk,
+the second one gets saved as `A (1).mp4` on disk, and so on and so forth.

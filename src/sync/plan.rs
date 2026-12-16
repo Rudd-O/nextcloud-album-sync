@@ -36,11 +36,16 @@ pub struct SyncPlan {
 /// Sanitized, collision-free local name for `remote`, given the names
 /// already claimed by other remote files.
 ///
-/// Sanitization alone can map two different remote names onto the same local
-/// name (`a<b>.jpg` and `a_b_.jpg` both become `a_b_.jpg`); the second one
-/// gets a numeric suffix (`a_b__1.jpg`). The assignment is deterministic:
-/// remote files are processed in (name, fileid) order, so repeated runs
-/// produce the same mapping and incremental syncs stay stable.
+/// Two remote files can end up wanting the same local name: either the album
+/// literally lists the same name twice (`A.mp4`, `A.mp4`), or sanitization
+/// maps two different names onto one (`a<b>.jpg` and `a_b_.jpg` both become
+/// `a_b_.jpg`). Per spec, repeats get a ` (N)` suffix before the extension:
+/// the first file keeps `A.mp4`, the second becomes `A (1).mp4`, the third
+/// `A (2).mp4`, and so on.
+///
+/// The assignment is deterministic: remote files are processed in
+/// (name, fileid) order, so repeated runs produce the same mapping and
+/// incremental syncs stay stable.
 fn unique_local_name(remote: &RemoteFile, taken: &mut HashMap<String, u64>) -> String {
     let desired = sanitize_file_name(&remote.name);
     if !taken.contains_key(&desired) {
@@ -56,7 +61,7 @@ fn unique_local_name(remote: &RemoteFile, taken: &mut HashMap<String, u64>) -> S
 
     let mut n: u64 = 1;
     loop {
-        let suffix = format!("_{n}");
+        let suffix = format!(" ({n})");
         // Keep the candidate within the file name limit.
         let stem_budget = MAX_FILE_NAME_BYTES.saturating_sub(ext.len() + suffix.len());
         let stem_part = truncate_at_char_boundary(stem, stem_budget);
@@ -187,6 +192,41 @@ mod tests {
     }
 
     #[test]
+    fn repeated_server_names_get_parenthesized_suffixes() {
+        // The exact example from SPEC.md: an album listing two `A.mp4`.
+        let remote = vec![rf(1, "A.mp4", 10), rf(2, "A.mp4", 20), rf(3, "A.mp4", 30)];
+        let plan = plan_sync(&remote, &local(&[]));
+        let names: Vec<&str> = plan
+            .downloads
+            .iter()
+            .map(|p| p.local_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["A.mp4", "A (1).mp4", "A (2).mp4"]);
+    }
+
+    #[test]
+    fn suffix_skips_names_taken_by_other_files() {
+        // The repeat of "A.mp4" would want "A (1).mp4", but that name is
+        // already the sanitized name of another remote file → "A (2).mp4".
+        let remote = vec![
+            rf(1, "A.mp4", 1),
+            rf(2, "A (1).mp4", 2),
+            rf(3, "A.mp4", 3),
+        ];
+        let plan = plan_sync(&remote, &local(&[]));
+        let names: Vec<&str> = plan
+            .downloads
+            .iter()
+            .map(|p| p.local_name.as_str())
+            .collect();
+        // Sorted by (name, fileid): "A (1).mp4" (id 2) < "A.mp4" (ids 1, 3)
+        // because ' ' (0x20) < '.' (0x2E)... wait: compare "A (1).mp4" vs
+        // "A.mp4": position 1 is ' ' (0x20) vs '.' (0x2E) → "A (1).mp4"
+        // sorts first.
+        assert_eq!(names, vec!["A (1).mp4", "A.mp4", "A (2).mp4"]);
+    }
+
+    #[test]
     fn name_collisions_get_suffixes() {
         // "a<b>.jpg" and "a_b_.jpg" both sanitize to "a_b_.jpg".
         let remote = vec![
@@ -202,11 +242,11 @@ mod tests {
             .collect();
         // Deterministic order by (name, fileid): fileid 1 and 3 ("a<b>.jpg")
         // come before fileid 2 ("a_b_.jpg") because '<' (0x3C) < '_' (0x5F).
-        // The first keeps "a_b_.jpg", the duplicates get "a_b__1.jpg" and
-        // "a_b__2.jpg".
+        // The first keeps "a_b_.jpg", the repeats get "a_b_ (1).jpg" and
+        // "a_b_ (2).jpg".
         assert_eq!(
             names,
-            vec!["a_b_.jpg", "a_b__1.jpg", "a_b__2.jpg"]
+            vec!["a_b_.jpg", "a_b_ (1).jpg", "a_b_ (2).jpg"]
         );
         let ids: Vec<u64> = plan.downloads.iter().map(|d| d.remote.fileid).collect();
         assert_eq!(ids, vec![1, 3, 2]);
@@ -216,8 +256,8 @@ mod tests {
 
     #[test]
     fn collision_suffix_skips_taken_names() {
-        // The duplicate of "a.jpg" wants "a_1.jpg", which is exactly the
-        // sanitized name of the third remote file; it moves on to "a_1_1.jpg".
+        // The duplicate of "a.jpg" would want "a (1).jpg"; the third remote
+        // file's own sanitized name is "a_1.jpg", which stays untouched.
         let remote = vec![rf(1, "a.jpg", 1), rf(2, "a.jpg", 2), rf(3, "a_1.jpg", 3)];
         let plan = plan_sync(&remote, &local(&[]));
         let names: Vec<&str> = plan
@@ -225,7 +265,7 @@ mod tests {
             .iter()
             .map(|p| p.local_name.as_str())
             .collect();
-        assert_eq!(names, vec!["a.jpg", "a_1.jpg", "a_1_1.jpg"]);
+        assert_eq!(names, vec!["a.jpg", "a (1).jpg", "a_1.jpg"]);
     }
 
     #[test]
