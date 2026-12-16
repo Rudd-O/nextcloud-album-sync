@@ -34,10 +34,26 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
         Arc::new(std::sync::Mutex::new(None));
     let shutdown_for_app = Arc::clone(&shutdown);
 
+    // Android: keep a JNI handle to the activity so the back button can
+    // exit the app (see `ActivityHandle`).
+    #[cfg(target_os = "android")]
+    let activity = options.android_app.as_ref().map(|app| ActivityHandle {
+        vm: app.vm_as_ptr(),
+        activity: app.activity_as_ptr(),
+    });
+
     let result = eframe::run_native(
         "Nextcloud Album Sync",
         options,
-        Box::new(move |_cc| Ok(Box::new(SyncApp::new(shutdown_for_app.clone())))),
+        Box::new(move |_cc| {
+            #[allow(unused_mut)]
+            let mut app = SyncApp::new(shutdown_for_app.clone());
+            #[cfg(target_os = "android")]
+            {
+                app.activity = activity;
+            }
+            Ok(Box::new(app))
+        }),
     );
 
     // The window was closed: interrupt all tasks and exit cleanly.
@@ -74,6 +90,49 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = run_app(options);
 }
 
+/// JNI handle for finishing the Android activity — the back-button exit
+/// path. Holds the raw `JavaVM` and `Activity` pointers taken from the
+/// `AndroidApp`; touched only from the event-loop thread that created it
+/// (hence the manual `Send`).
+#[cfg(target_os = "android")]
+pub struct ActivityHandle {
+    vm: *mut std::ffi::c_void,
+    activity: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "android")]
+unsafe impl Send for ActivityHandle {}
+
+#[cfg(target_os = "android")]
+impl ActivityHandle {
+    /// Finishes the activity: the event loop then ends and `run_app` runs
+    /// its shutdown path (cancel any sync, wait for the worker) — the same
+    /// clean exit as closing the window on desktop.
+    fn finish(&self) {
+        use jni::objects::JObject;
+        use jni::signature::RuntimeMethodSignature;
+        use jni::strings::JNIString;
+        // Same pattern as the android-activity crate itself (it shows and
+        // hides the soft keyboard this way): attach the current thread and
+        // call Activity methods through JNI.
+        let vm = unsafe { jni::JavaVM::from_raw(self.vm.cast()) };
+        let res = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            // SAFETY: the pointer is this process's live Activity object —
+            // an *unowned* JNI global reference (AndroidApp::activity_as_ptr).
+            // JObject is a transparent wrapper with no Drop side effects,
+            // so viewing it this way never deletes the reference.
+            let act = unsafe { JObject::from_raw(env, self.activity as jni::sys::jobject) };
+            let rms = RuntimeMethodSignature::from_str("()V")?;
+            let sig = rms.method_signature();
+            let _ = env.call_method(act, JNIString::new("finish"), &sig, &[])?;
+            Ok(())
+        });
+        if let Err(e) = res {
+            eprintln!("failed to finish the Android activity: {e:?}");
+        }
+    }
+}
+
 /// Handle to a running sync, published to the entry point (`run_app`) so
 /// that closing the window can interrupt all tasks and exit cleanly.
 pub struct RunningSync {
@@ -108,6 +167,10 @@ pub struct SyncApp {
 
     /// Shared with `main` for shutdown-on-close.
     shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>,
+
+    /// Android: JNI handle for finishing the activity (back-button exit).
+    #[cfg(target_os = "android")]
+    activity: Option<ActivityHandle>,
 }
 
 impl SyncApp {
@@ -122,6 +185,8 @@ impl SyncApp {
             outcome: None,
             rate: TransferRate::default(),
             shutdown,
+            #[cfg(target_os = "android")]
+            activity: None,
         }
     }
 
@@ -254,6 +319,17 @@ impl eframe::App for SyncApp {
     /// Runs before every UI pass (also while the window is hidden): poll the
     /// worker and keep repainting while a sync is in flight.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Android: the back button exits the app through the same clean
+        // path as closing the window on desktop — finish the activity,
+        // which ends the event loop; `run_app` then cancels any running
+        // sync and waits for the worker.
+        #[cfg(target_os = "android")]
+        if let Some(handle) = &self.activity {
+            if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
+                handle.finish();
+            }
+        }
+
         self.poll_outcome();
         if self.screen == Screen::Sync {
             let phase = self.progress.phase();

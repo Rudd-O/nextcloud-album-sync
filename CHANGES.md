@@ -41,3 +41,8 @@ Android APK fix: the packaged APK carried no classes.dex, and Android's
 package scanner rejects code-less APKs ("INSTALL_FAILED_INVALID_APK: ...
 base.apk code is missing"); build-android.sh now generates a minimal
 stub dex with d8 and stores it uncompressed at the APK root.
+
+Android: the back button now exits the app — the key reaches egui as
+`Key::BrowserBack` but nothing handled it; the app now finishes the
+activity through JNI on that key, running the same clean-exit path as
+closing the window on desktop (cancel any sync, wait for the worker).
