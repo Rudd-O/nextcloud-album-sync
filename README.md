@@ -1,6 +1,6 @@
 # Nextcloud Album Sync
 
-A self-contained application (Windows / Linux) that performs **one-way
+A self-contained application (Windows / Linux / macOS) that performs **one-way
 incremental synchronization** of a [Nextcloud Memories](https://memories.gallery/)
 album — shared to you as a public hyperlink — from the remote server to a
 folder on your computer.
@@ -85,6 +85,8 @@ Prebuilt binaries for both platforms are attached to every
 
 * `nextcloud-album-sync-<version>-linux-x86_64` — Linux x64
 * `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
+* `nextcloud-album-sync-<version>-macos-arm64` — macOS, Apple Silicon (M-series)
+* `nextcloud-album-sync-<version>-macos-x86_64` — macOS, Intel
 
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
@@ -105,6 +107,34 @@ chmod +x nextcloud-album-sync-*-linux-x86_64
 The Linux binary is dynamically linked against the system OpenSSL and
 glibc (built on Ubuntu 24.04 / glibc 2.39), so any recent mainstream
 distribution works; it runs under both X11 and Wayland.
+
+**macOS (Apple Silicon or Intel):** download the binary for your Mac
+(`-macos-arm64` on any Apple-Silicon Mac, `-macos-x86_64` on Intel), make
+it executable and run it:
+
+```sh
+chmod +x nextcloud-album-sync-*-macos-arm64   # or -macos-x86_64 on Intel
+./nextcloud-album-sync-*-macos-arm64
+```
+
+The first time you run it, macOS will refuse to open it ("it is from an
+unidentified developer"). That is Apple's gatekeeper nagware reacting to
+the missing signature, not a malware detection. To open it anyway:
+
+* **Finder:** Control-click (right-click) the binary → **Open** → **Open**
+  in the dialog. On recent macOS versions that may not be enough: then go
+  to **System Settings → Privacy & Security**, scroll down and click
+  **Open Anyway**.
+* **Terminal:** `xattr -dr com.apple.quarantine <the-binary>` strips the
+  quarantine flag and the next launch just works. (Binaries downloaded
+  with `curl`/`wget` never get the flag, so they run without any of this.)
+
+**Why unsigned?** Signing and notarizing would require an Apple Developer
+Program membership ($99/year) and submitting your identity to Apple. The
+author will not pay that, or dox himself, for the privilege of a Dock icon
+and bypassing Apple's nagware — so the binaries ship unsigned and
+un-notarized, deliberately. There is no `.app` bundle and no icon; it is a
+plain executable.
 
 Either way the app opens a single window — the share-link and target-folder
 steps are described under *Using it* below.

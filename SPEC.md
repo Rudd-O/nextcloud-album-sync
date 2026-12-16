@@ -1,15 +1,19 @@
 # Nextcloud album sync: specification
 
-This application is a single-window desktop cross-platform (Windows / Linux) application.
+This application is a single-window desktop cross-platform (Windows / Linux / macOS) application.
 
 The goal of the application is to facilitate the one-way *incremental* synchronization
 of a Nextcloud Memories album (shared to the user as a hyperlink) from the remote server
 to the user's computer (in a folder).
 
 The app should be shippable as a Rust compiled binary that will run on Linux x64 when
-compiled for that architecture, or a Rust compiled EXE that will run on Windows x64
-when compiled for that architecture.  It should be possible to cross-compile the binary
-on Linux to target Windows so I can ship test binaries to my users.
+compiled for that architecture, a Rust compiled EXE that will run on Windows x64
+when compiled for that architecture, or a Rust compiled binary that will run on
+macOS (Apple Silicon and Intel) when compiled for those architectures.  It should
+be possible to cross-compile the binary on Linux to target Windows so I can ship
+test binaries to my users.  The macOS binaries are built natively on macOS CI
+runners and ship unsigned and un-notarized (see README.md → Downloading and
+running).
 
 ## Sync screen 
 

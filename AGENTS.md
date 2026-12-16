@@ -8,7 +8,7 @@ and literal** — state what is, without marketing language.
 
 ## The project
 
-A single-window Rust desktop application (Linux / Windows) that performs
+A single-window Rust desktop application (Linux / Windows / macOS) that performs
 one-way *incremental* synchronization of a Nextcloud Memories album
 (shared to the user as a public hyperlink) into a local folder: it lists
 the album and the target folder by name + size, downloads only the
@@ -97,10 +97,13 @@ Generally you will be using the following loop:
 4. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
    Use regular tag, not annotated one.
 5. Push to origin `master` and the tags. Pushing the tag triggers
-   `.github/workflows/release.yml`, which builds the Linux (native) and
-   Windows (cross-compiled) release binaries and attaches them — as
-   `nextcloud-album-sync-<version>-linux-x86_64` and
-   `nextcloud-album-sync-<version>-windows-x86_64.exe` — to the GitHub
+   `.github/workflows/release.yml`, which builds the Linux (native),
+   Windows (cross-compiled) and macOS (native, Apple Silicon + Intel)
+   release binaries and attaches them — as
+   `nextcloud-album-sync-<version>-linux-x86_64`,
+   `nextcloud-album-sync-<version>-windows-x86_64.exe`,
+   `nextcloud-album-sync-<version>-macos-arm64` and
+   `nextcloud-album-sync-<version>-macos-x86_64` — to the GitHub
    release of the tag. The workflow is re-run safe (it creates the
    release when missing and re-uploads with `--clobber`) and accepts a
    `workflow_dispatch` tag input, so tags cut before the workflow existed

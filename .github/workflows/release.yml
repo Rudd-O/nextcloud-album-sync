@@ -1,6 +1,7 @@
-# Release: build the Linux (native) and Windows (cross-compiled) binaries
-# and publish them as assets of a GitHub release — the artifacts users
-# install (README.md → Building). Triggered by a version tag push
+# Release: build the Linux (native), Windows (cross-compiled) and macOS
+# (native, Apple Silicon + Intel) binaries and publish them as assets of
+# a GitHub release — the artifacts users install (README.md → Downloading
+# and running). Triggered by a version tag push
 # (v<major>.<minor>.<micro>), or manually via workflow_dispatch with the
 # tag as an input: the workflow definition runs from the default branch
 # while the code is checked out from the tag, so even tags cut before this
@@ -123,4 +124,67 @@ jobs:
           gh release upload "$TAG" \
             "dist/nextcloud-album-sync-${version}-linux-x86_64" \
             "dist/nextcloud-album-sync-${version}-windows-x86_64.exe" \
+            --clobber
+
+  macos:
+    name: Build and upload (macOS)
+    # The `release` job must have created the GitHub release first; this
+    # job only builds the two macOS binaries and uploads them. macOS
+    # binaries are unsigned/un-notarized on purpose (see README.md →
+    # Downloading and running): notarization needs a paid Apple Developer
+    # account and identity submission, which the author declines.
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve the release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          # Tag push: the pushed tag; manual run: the 'tag' input.
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          # Same validation as the release job: version tag, valid ref.
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::'$tag' is not a version tag (v<major>.<minor>.<micro> expected)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: "Build (macOS, release profile, Apple Silicon + Intel)"
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          # macos-latest is Apple Silicon; both architectures build with
+          # the runner's own Xcode toolchain — no cross toolchain needed.
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          version="${TAG#v}"
+          mkdir -p dist
+          cp target/aarch64-apple-darwin/release/nextcloud-album-sync \
+            "dist/nextcloud-album-sync-${version}-macos-arm64"
+          cp target/x86_64-apple-darwin/release/nextcloud-album-sync \
+            "dist/nextcloud-album-sync-${version}-macos-x86_64"
+          # Evidence: single-arch Mach-O files with the expected arches.
+          lipo -info dist/*
+
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          gh release upload "$TAG" \
+            "dist/nextcloud-album-sync-${version}-macos-arm64" \
+            "dist/nextcloud-album-sync-${version}-macos-x86_64" \
             --clobber
