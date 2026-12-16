@@ -83,6 +83,64 @@ The `.exe` is a self-contained native Windows binary (TLS via the Windows
 schannel API, OpenGL loaded at runtime — no additional runtime installs
 needed beyond a graphics driver).
 
+### Windows x64 (native build on Windows)
+
+You can also build the app *on* Windows without any Linux involvement.
+Unlike the Linux build, **no OpenSSL and no C compiler for TLS are needed**:
+TLS resolves to `native-tls → schannel` (pure-Rust bindings to the Windows
+API), and nothing in the dependency tree compiles C. You only need a linker
+for whichever Rust host target you use.
+
+**Option 1 — MSVC toolchain (the rustup default, recommended)**
+
+1. Install Rust: run `rustup-init.exe` from <https://rustup.rs>, or
+   `winget install Rustlang.Rustup`. The default host triple is
+   `x86_64-pc-windows-msvc`.
+2. Install the linker and Windows SDK — Visual Studio 2022 *Build Tools*
+   with the *Desktop development with C++* workload (brings MSVC v143 +
+   Windows SDK); a full Visual Studio Community install with the same
+   workload works too:
+
+   ```powershell
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+3. Open a **new** terminal (so PATH picks up rustup) and build:
+
+   ```powershell
+   cargo build --release
+   # -> target\release\nextcloud-album-sync.exe
+   cargo test   # optional: 65 tests, including the mock-server suite
+   ```
+
+**Option 2 — GNU toolchain (no Visual Studio at all)**
+
+1. Install rustup as above, then switch to the GNU host triple:
+
+   ```powershell
+   rustup toolchain install stable-x86_64-pc-windows-gnu
+   rustup default stable-x86_64-pc-windows-gnu
+   ```
+
+2. Provide a mingw-w64 GCC and put its `bin` directory on `PATH`, e.g. via
+   MSYS2 (`pacman -S mingw-w64-x86_64-gcc`) or the winlibs MinGW-w64
+   distribution.
+3. Build:
+
+   ```powershell
+   cargo build --release
+   # -> target\x86_64-pc-windows-gnu\release\nextcloud-album-sync.exe
+   ```
+
+Notes:
+
+* Both options produce the same GUI-subsystem executable; OpenGL is loaded
+  at runtime, so no GPU SDK is required.
+* These native builds and the Linux cross-compiled binary (previous
+  section) are interchangeable.
+* `cargo test` on Windows runs the full suite, including the integration
+  tests against the local mock Nextcloud server.
+
 ### Tests
 
 ```sh
