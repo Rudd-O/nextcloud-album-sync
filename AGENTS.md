@@ -130,7 +130,10 @@ silent on success), observe with X11 screen captures of the wlroots window,
 and drive it with synthetic taps and typed text. The JVM unit tests
 (`cd android && ./gradlew testDebugUnitTest`) remain the pre-commit gate;
 on-device runs are for behaviour the unit tests cannot cover (SAF picker,
-Compose rendering, real network stacks).
+Compose rendering, real network stacks). Note the pitfall recorded in
+`Android.md`: `waydroid app launch` hides the system UI (immersive
+`policy_control` setting) — chrome-faithful runs launch via UI taps and
+reset with `waydroid show-full-ui`.
 
 ### Releasing
 

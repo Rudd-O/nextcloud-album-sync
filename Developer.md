@@ -237,6 +237,18 @@ sync target. The `Android` GitHub workflow runs it (plus a debug build) on
 pushes and pull requests touching `android/`; the release pipeline builds
 the APK on every tag.
 
+## On-device testing
+
+End-to-end verification of the Android app happens on a remote Waydroid
+VM; `Android.md` carries the procedure, the screen-capture and synthetic
+input recipes and the pitfalls. The headline pitfall: `waydroid app
+launch` and `waydroid app intent` write an immersive `policy_control`
+setting that hides the system UI (status bar, and with the
+multi-window property the nav bar) until `waydroid show-full-ui` resets
+it — so chrome-faithful runs launch apps by tapping the UI, not via the
+CLI; CLI launches stay fine for function tests where the bars do not
+matter.
+
 ## Code structure
 
 ```
