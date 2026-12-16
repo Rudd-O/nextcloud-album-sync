@@ -135,7 +135,12 @@ What the script does:
    library crate — see *Code structure* below),
 2. `aapt2 link` of `android/AndroidManifest.xml` (the min/target SDK levels
    and the version come from the script / `Cargo.toml`),
-3. the native lib into `lib/arm64-v8a/`, then `zipalign` + `apksigner`.
+3. a minimal `classes.dex` — `d8` over an empty stub class generated
+   byte-for-byte by the script (Android's package scanner rejects APKs
+   with no code at all — "code is missing"; `NativeActivity` is a
+   framework class, so the dex only needs to exist),
+4. the native lib into `lib/arm64-v8a/` and the stored (uncompressed)
+   `classes.dex` at the APK root, then `zipalign` + `apksigner`.
 
 Signing: unless `ANDROID_KEYSTORE` (+ `ANDROID_KEYSTORE_PASS`) points at a
 keystore, a self-signed key is generated once under

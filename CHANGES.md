@@ -36,3 +36,8 @@ moved out of `README.md` into the new `Developer.md`; the README gained the
 README: the "How it works" and "Using it" sections were merged into a
 single "Using it" section ordered for the end user — get the share link,
 run a sync, what to expect.
+
+Android APK fix: the packaged APK carried no classes.dex, and Android's
+package scanner rejects code-less APKs ("INSTALL_FAILED_INVALID_APK: ...
+base.apk code is missing"); build-android.sh now generates a minimal
+stub dex with d8 and stores it uncompressed at the APK root.
