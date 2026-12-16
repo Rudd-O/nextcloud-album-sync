@@ -110,7 +110,17 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(folderError = "choose a folder first") }
             return
         }
-        runSync(link, target)
+        // Backstop (desktop parity): the folder may have been removed or
+        // its grant revoked since it was picked.
+        viewModelScope.launch {
+            val err = target.validate()
+            if (err != null) {
+                storage = null
+                _state.update { it.copy(folderName = null, folderError = err) }
+                return@launch
+            }
+            runSync(link, target)
+        }
     }
 
     /** Cancels the running sync (if any); in-flight downloads abort. */
