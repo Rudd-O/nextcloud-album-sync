@@ -40,6 +40,8 @@ pub struct SyncApp {
     outcome_rx: Option<mpsc::Receiver<Result<Outcome, String>>>,
     /// Filled once the outcome arrived.
     outcome: Option<Outcome>,
+    /// Smoothed transfer-rate estimate, sampled from the progress counters.
+    rate: TransferRate,
 
     /// Shared with `main` for shutdown-on-close.
     shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>,
@@ -55,6 +57,7 @@ impl SyncApp {
             progress: Arc::new(SyncProgress::new()),
             outcome_rx: None,
             outcome: None,
+            rate: TransferRate::default(),
             shutdown,
         }
     }
@@ -145,6 +148,7 @@ impl SyncApp {
 
         self.outcome_rx = Some(rx);
         self.outcome = None;
+        self.rate.clear();
         self.screen = Screen::Sync;
     }
 
@@ -188,7 +192,17 @@ impl eframe::App for SyncApp {
         if self.screen == Screen::Sync {
             let phase = self.progress.phase();
             if phase == Phase::Listing || phase == Phase::Downloading {
+                // Keeps the bar moving at least a few times per second while
+                // a sync is in flight (the 150 ms repaint cadence is what
+                // turns live progress counters into visible motion).
                 ctx.request_repaint_after(Duration::from_millis(150));
+            }
+            if phase == Phase::Downloading {
+                // Sample the transfer rate every logic pass, even while the
+                // window is hidden.
+                let snap = self.progress.snapshot();
+                let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
+                self.rate.sample(std::time::Instant::now(), live);
             }
         }
     }
@@ -276,10 +290,15 @@ impl SyncApp {
             }
             Phase::Downloading => {
                 let fraction = progress_fraction(&snap);
+                // Percentage *and* transfer rate inside the bar.
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .animate(fraction < 1.0)
-                        .show_percentage(),
+                        .text(format!(
+                            "{:.0}% · {}",
+                            fraction * 100.0,
+                            fmt_rate(self.rate.current())
+                        )),
                 );
                 ui.label(downloading_label(&snap));
             }
@@ -343,11 +362,14 @@ impl SyncApp {
     }
 }
 
-/// Progress fraction: bytes present locally over album bytes (falling back to
-/// file counts when the server reported no sizes at all).
+/// Progress fraction: album bytes already present *or in flight* over total
+/// album bytes (falling back to file counts when the server reported no
+/// sizes at all). Including in-flight bytes is what keeps the bar moving
+/// during large downloads instead of freezing until a file completes.
 fn progress_fraction(snap: &ProgressSnapshot) -> f32 {
+    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
     if snap.total_bytes > 0 {
-        (snap.done_bytes as f64 / snap.total_bytes as f64) as f32
+        (live as f64 / snap.total_bytes as f64) as f32
     } else if snap.total_files > 0 {
         (snap.done_files as f64 / snap.total_files as f64) as f32
     } else {
@@ -357,14 +379,71 @@ fn progress_fraction(snap: &ProgressSnapshot) -> f32 {
 
 fn downloading_label(snap: &ProgressSnapshot) -> String {
     let remaining = snap.total_files.saturating_sub(snap.done_files);
+    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
     format!(
-        "{} / {} file(s) synced — {} / {} ({} file(s) to go)",
+        "{} / {} file(s) synced — {} / {} received ({} file(s) to go)",
         snap.done_files,
         snap.total_files,
-        fmt_bytes(snap.done_bytes),
+        fmt_bytes(live),
         fmt_bytes(snap.total_bytes),
         remaining
     )
+}
+
+/// Sliding-window transfer-rate estimator: an exponential moving average
+/// over samples of the *live* byte counter (done + in-flight), sampled by
+/// the UI thread. The time-constant filter smooths out per-chunk jitter
+/// while still reacting within a second or two.
+#[derive(Debug, Default)]
+struct TransferRate {
+    last_sample: Option<(std::time::Instant, u64)>,
+    ema: f64,
+}
+
+impl TransferRate {
+    /// Time constant of the moving average, in seconds.
+    const TAU_SECS: f64 = 2.0;
+
+    /// Feeds one sample of the live byte total and returns the current
+    /// smoothed rate in bytes/second.
+    fn sample(&mut self, now: std::time::Instant, total_bytes: u64) -> f64 {
+        let Some((prev_time, prev_total)) = self.last_sample.replace((now, total_bytes)) else {
+            // First sample only primes the window.
+            return self.ema;
+        };
+        let dt = now.duration_since(prev_time).as_secs_f64();
+        if dt <= f64::EPSILON {
+            return self.ema;
+        }
+        let instant = total_bytes.saturating_sub(prev_total) as f64 / dt;
+        let alpha = dt / (dt + Self::TAU_SECS);
+        self.ema += alpha * (instant - self.ema);
+        self.ema
+    }
+
+    /// Current smoothed rate in bytes/second.
+    fn current(&self) -> f64 {
+        self.ema
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Human-readable transfer rate.
+fn fmt_rate(bytes_per_sec: f64) -> String {
+    const UNITS: [&str; 5] = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
+    if bytes_per_sec.is_nan() || bytes_per_sec <= 0.0 {
+        return "0 B/s".to_string();
+    }
+    let mut value = bytes_per_sec;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 /// Human-readable byte count.
@@ -404,6 +483,7 @@ mod tests {
             total_bytes: 0,
             done_files: 0,
             done_bytes: 0,
+            inflight_bytes: 0,
             errors: vec![],
         };
         // Empty album: nothing to do, show full.
@@ -413,6 +493,10 @@ mod tests {
         snap.done_files = 1;
         snap.done_bytes = 100;
         assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
+        // In-flight bytes count towards the bar while downloading.
+        snap.inflight_bytes = 50;
+        assert!((progress_fraction(&snap) - 0.5).abs() < 1e-6);
+        snap.inflight_bytes = 0;
         // No sizes reported: fall back to file counts.
         snap.total_bytes = 0;
         assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
@@ -426,11 +510,62 @@ mod tests {
             total_bytes: 1000,
             done_files: 4,
             done_bytes: 400,
+            inflight_bytes: 100,
             errors: vec![],
         };
         let label = downloading_label(&snap);
         assert!(label.contains("4 / 10"));
-        assert!(label.contains("400 B / 1000 B"));
+        // Live bytes = done + in-flight.
+        assert!(label.contains("500 B / 1000 B"));
         assert!(label.contains("6 file(s) to go"));
+    }
+
+    #[test]
+    fn transfer_rate_converges_and_decays() {
+        let mut rate = TransferRate::default();
+        let t0 = std::time::Instant::now();
+        // First sample only primes the estimator.
+        assert_eq!(rate.sample(t0, 0), 0.0);
+
+        // A steady 1000 B/s.
+        let mut now = t0;
+        let mut bytes = 0u64;
+        for i in 1..=40 {
+            now = t0 + std::time::Duration::from_millis(i * 100);
+            bytes += 100;
+            rate.sample(now, bytes);
+        }
+        let steady = rate.sample(
+            now + std::time::Duration::from_millis(100),
+            bytes + 10,
+        );
+        assert!(
+            (500.0..1500.0).contains(&steady),
+            "expected ~1000 B/s, got {steady}"
+        );
+
+        // A stall (no new bytes) must decay the estimate towards zero.
+        let mut stalled = steady;
+        let mut t = now;
+        for _ in 0..50 {
+            t += std::time::Duration::from_millis(200);
+            stalled = rate.sample(t, bytes + 10);
+        }
+        assert!(
+            stalled < steady / 2.0,
+            "rate should decay when nothing arrives: {stalled}"
+        );
+
+        rate.clear();
+        assert_eq!(rate.sample(t, bytes), 0.0);
+    }
+
+    #[test]
+    fn rate_formatting() {
+        assert_eq!(fmt_rate(0.0), "0 B/s");
+        assert_eq!(fmt_rate(512.0), "512.0 B/s");
+        assert_eq!(fmt_rate(1024.0), "1.0 KiB/s");
+        assert_eq!(fmt_rate(12.5 * 1024.0 * 1024.0), "12.5 MiB/s");
+        assert_eq!(fmt_rate(f64::NAN), "0 B/s");
     }
 }

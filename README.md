@@ -41,6 +41,11 @@ Additional guarantees:
   re-runs stay incremental.
 * **Network timeouts** — if no data arrives for 30 s during a listing or a
   download, that request is abandoned and the app moves on.
+* **Live progress on large files** — the bar tracks bytes received by
+  in-flight downloads (done + in-flight), not just completed files, so a
+  1 GB video shows continuous motion instead of a frozen bar; the UI
+  repaints at ~7 Hz while syncing and shows a smoothed transfer rate
+  (2 s exponential moving average, e.g. `78.4 MiB/s`) inside the bar.
 * **Clean shutdown** — closing the window interrupts all in-flight downloads
   immediately (partial `.part` temp files are removed; completed files are
   renamed atomically, so no half-written files are ever left behind) and the

@@ -1,7 +1,7 @@
 //! Shared, lock-free-ish progress state between the sync worker thread and
 //! the UI thread.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 /// High-level state of a sync run, as seen by the UI.
@@ -43,6 +43,10 @@ pub struct ProgressSnapshot {
     pub done_files: u64,
     /// Bytes of album content present locally (matched + downloaded).
     pub done_bytes: u64,
+    /// Bytes written so far by downloads that are still in flight. The
+    /// *live* progress is `done_bytes + inflight_bytes`, which moves
+    /// continuously during large downloads instead of jumping per file.
+    pub inflight_bytes: u64,
     pub errors: Vec<String>,
 }
 
@@ -53,6 +57,7 @@ pub struct SyncProgress {
     total_bytes: AtomicU64,
     done_files: AtomicU64,
     done_bytes: AtomicU64,
+    inflight_bytes: AtomicU64,
     errors: Mutex<Vec<String>>,
 }
 
@@ -64,6 +69,7 @@ impl SyncProgress {
             total_bytes: AtomicU64::new(0),
             done_files: AtomicU64::new(0),
             done_bytes: AtomicU64::new(0),
+            inflight_bytes: AtomicU64::new(0),
             errors: Mutex::new(Vec::new()),
         }
     }
@@ -88,6 +94,30 @@ impl SyncProgress {
         self.done_bytes.fetch_add(bytes, Ordering::SeqCst);
     }
 
+    /// Adds bytes written by an in-flight download.
+    pub fn add_inflight(&self, n: u64) {
+        self.inflight_bytes.fetch_add(n, Ordering::SeqCst);
+    }
+
+    fn sub_inflight(&self, n: u64) {
+        // Exact by construction: every added byte is tracked by the guard
+        // that added it, so this can never underflow.
+        self.inflight_bytes.fetch_sub(n, Ordering::SeqCst);
+    }
+
+    /// RAII guard tracking one in-flight download's byte contribution.
+    ///
+    /// The download stream calls [`InflightGuard::add`] per received chunk;
+    /// when the guard drops — after success, failure *or* cancellation — its
+    /// contribution is subtracted again, so the in-flight counter can never
+    /// leak bytes from aborted downloads.
+    pub fn guard_inflight(this: &Arc<Self>) -> InflightGuard {
+        InflightGuard {
+            progress: Arc::clone(this),
+            contribution: 0,
+        }
+    }
+
     /// Appends an error message to the log shown in the UI.
     pub fn log_error(&self, msg: impl Into<String>) {
         let mut errors = self.errors.lock().unwrap_or_else(|e| e.into_inner());
@@ -106,11 +136,34 @@ impl SyncProgress {
             total_bytes: self.total_bytes.load(Ordering::SeqCst),
             done_files: self.done_files.load(Ordering::SeqCst),
             done_bytes: self.done_bytes.load(Ordering::SeqCst),
+            inflight_bytes: self.inflight_bytes.load(Ordering::SeqCst),
             errors: self
                 .errors
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+        }
+    }
+}
+
+/// See [`SyncProgress::guard_inflight`].
+pub struct InflightGuard {
+    progress: Arc<SyncProgress>,
+    contribution: u64,
+}
+
+impl InflightGuard {
+    /// Records `n` more bytes received by the guarded download.
+    pub fn add(&mut self, n: u64) {
+        self.contribution = self.contribution.saturating_add(n);
+        self.progress.add_inflight(n);
+    }
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if self.contribution > 0 {
+            self.progress.sub_inflight(self.contribution);
         }
     }
 }
@@ -140,7 +193,35 @@ mod tests {
         assert_eq!(s.total_bytes, 1000);
         assert_eq!(s.done_files, 3);
         assert_eq!(s.done_bytes, 300);
+        assert_eq!(s.inflight_bytes, 0);
         assert_eq!(s.errors, vec!["boom".to_string()]);
         assert_eq!(p.error_count(), 1);
+    }
+
+    #[test]
+    fn inflight_guard_tracks_and_releases_bytes() {
+        let p = Arc::new(SyncProgress::new());
+
+        let mut g = SyncProgress::guard_inflight(&p);
+        g.add(100);
+        g.add(50);
+        assert_eq!(p.snapshot().inflight_bytes, 150);
+
+        // A second concurrent download tracks independently.
+        let mut g2 = SyncProgress::guard_inflight(&p);
+        g2.add(7);
+        assert_eq!(p.snapshot().inflight_bytes, 157);
+
+        // First download finishes: its contribution is removed …
+        drop(g);
+        assert_eq!(p.snapshot().inflight_bytes, 7);
+        // … and completed bytes land in the done counters separately.
+        p.add_done(1, 150);
+        assert_eq!(p.snapshot().done_bytes, 150);
+        assert_eq!(p.snapshot().inflight_bytes, 7);
+
+        // Second download is cancelled: drop also releases its bytes.
+        drop(g2);
+        assert_eq!(p.snapshot().inflight_bytes, 0);
     }
 }

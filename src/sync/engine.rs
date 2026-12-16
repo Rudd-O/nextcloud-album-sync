@@ -121,9 +121,11 @@ impl SyncEngine {
                 let client = self.client.clone();
                 let target = self.target.clone();
                 let cancel = cancel.clone();
+                let progress = Arc::clone(&progress);
                 async move {
                     let remote_name = planned.remote.name.clone();
-                    let result = download_one(&client, &target, &planned, &cancel).await;
+                    let result =
+                        download_one(&client, &target, &planned, &cancel, &progress).await;
                     (remote_name, result)
                 }
             })
@@ -174,15 +176,18 @@ impl SyncEngine {
 /// Downloads one planned file:
 ///
 /// 1. stream the bytes into a temporary file (hidden `.<name>.<fileid>.part`),
+///    reporting every received chunk into an in-flight progress guard,
 /// 2. verify the transferred size,
 /// 3. atomically rename it to the final name.
 ///
-/// On any failure (including cancellation) the temp file is removed.
+/// On any failure (including cancellation) the temp file is removed and the
+/// in-flight guard releases its byte contribution.
 async fn download_one(
     client: &MemoriesClient,
     target: &Path,
     planned: &PlannedFile,
     cancel: &CancelReceiver,
+    progress: &Arc<SyncProgress>,
 ) -> Result<u64, MemoriesError> {
     if cancel.is_cancelled() {
         return Err(MemoriesError::Cancelled);
@@ -193,6 +198,7 @@ async fn download_one(
         target.join(format!(".{}.{}.part", planned.local_name, planned.remote.fileid));
 
     let mut guard = TempFileGuard::new(&tmp_path);
+    let mut inflight = SyncProgress::guard_inflight(progress);
 
     let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
         MemoriesError::Network(format!(
@@ -201,7 +207,9 @@ async fn download_one(
         ))
     })?;
 
-    let written = client.download_to(&planned.remote, &mut file, cancel).await?;
+    let written = client
+        .download_to(&planned.remote, &mut file, cancel, |n| inflight.add(n))
+        .await?;
 
     // Verify completeness (only possible when the server reported a size).
     if planned.remote.size > 0 && written != planned.remote.size {

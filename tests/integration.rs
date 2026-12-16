@@ -681,6 +681,44 @@ async fn repeated_server_names_get_parenthesized_suffixes() {
 }
 
 #[tokio::test]
+async fn large_download_reports_live_inflight_progress() {
+    // A slow trickle of bytes stands in for a large file: while it is being
+    // downloaded the live (in-flight) counter must move, and must be back
+    // to zero once the file completes.
+    let days = r#"[{"dayid":1,"count":1}]"#;
+    let photos = r#"[{"fileid":61,"basename":"big.mp4","size":40}]"#;
+    let mut mock = Mock::new(days, photos);
+    // 40 bytes, one per 20 ms → ~0.8 s of visible in-flight progress.
+    mock.files.insert(61, FileBehavior::Slow(vec![3u8; 40]));
+    let (base, _server) = spawn_server(mock);
+
+    let target = temp_dir("inflight");
+    let engine = SyncEngine::new(client(&base), target.clone());
+    let (_tx, rx) = cancel_channel();
+    let progress = Arc::new(SyncProgress::new());
+
+    let runner_progress = Arc::clone(&progress);
+    let runner = tokio::spawn(async move { engine.run(runner_progress, rx).await });
+
+    let saw_inflight =
+        wait_until(|| progress.snapshot().inflight_bytes > 0, Duration::from_secs(5)).await;
+    assert!(
+        saw_inflight,
+        "in-flight bytes should be visible while a large file downloads"
+    );
+
+    let outcome = runner.await.unwrap().unwrap();
+    assert_eq!(outcome.downloaded_files, 1);
+
+    let snap = progress.snapshot();
+    assert_eq!(snap.inflight_bytes, 0, "in-flight counter must drain on completion");
+    assert_eq!(snap.done_bytes, 40);
+    assert_eq!(snap.phase, Phase::Finished);
+
+    std::fs::remove_dir_all(&target).ok();
+}
+
+#[tokio::test]
 async fn concurrent_downloads_all_land() {
     // 12 files, concurrency 4: everything must arrive.
     let mut names = Vec::new();

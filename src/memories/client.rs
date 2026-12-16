@@ -214,6 +214,8 @@ impl MemoriesClient {
     ///   `idle_timeout`, the download is abandoned).
     /// * Resolves immediately when `cancel` is signalled — even if the
     ///   connection has stalled.
+    /// * Calls `on_bytes` after every chunk that was successfully written,
+    ///   so callers can report live (in-flight) progress.
     ///
     /// Returns the number of bytes written. The download always starts at
     /// byte 0 (no resume, per spec).
@@ -222,6 +224,7 @@ impl MemoriesClient {
         file: &RemoteFile,
         out: &mut tokio::fs::File,
         cancel: &crate::sync::cancel::CancelReceiver,
+        on_bytes: impl FnMut(u64),
     ) -> Result<u64, MemoriesError> {
         if cancel.is_cancelled() {
             return Err(MemoriesError::Cancelled);
@@ -229,7 +232,7 @@ impl MemoriesClient {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(MemoriesError::Cancelled),
-            r = self.download_stream(file, out, cancel) => r,
+            r = self.download_stream(file, out, cancel, on_bytes) => r,
         }
     }
 
@@ -238,6 +241,7 @@ impl MemoriesClient {
         file: &RemoteFile,
         out: &mut tokio::fs::File,
         cancel: &crate::sync::cancel::CancelReceiver,
+        mut on_bytes: impl FnMut(u64),
     ) -> Result<u64, MemoriesError> {
         let url = self.url(&format!("api/stream/{}", file.fileid));
         let resp = tokio::time::timeout(
@@ -277,6 +281,7 @@ impl MemoriesClient {
                         .await
                         .map_err(|e| MemoriesError::Network(format!("write failed: {e}")))?;
                     written += chunk.len() as u64;
+                    on_bytes(chunk.len() as u64);
                 }
                 Ok(Some(Err(e))) => return Err(MemoriesError::Network(e.to_string())),
                 Ok(None) => break,
