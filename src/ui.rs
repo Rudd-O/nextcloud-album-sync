@@ -177,6 +177,9 @@ impl SyncApp {
     }
 }
 
+/// Width of the centered form column (px).
+const FORM_WIDTH: f32 = 460.0;
+
 impl eframe::App for SyncApp {
     /// Runs before every UI pass (also while the window is hidden): poll the
     /// worker and keep repainting while a sync is in flight.
@@ -191,15 +194,22 @@ impl eframe::App for SyncApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(10.0);
-                match self.screen {
-                    Screen::Input => self.ui_input(ui),
-                    Screen::Sync => self.ui_sync(ui),
-                }
+        // Background panel.
+        egui::CentralPanel::default().show(ui, |_ui| {});
+
+        // The form as a single column, centered in the viewport —
+        // horizontally *and* vertically — instead of hugging the top-left.
+        egui::Area::new(egui::Id::unique("sync-form"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(FORM_WIDTH);
+                ui.vertical_centered(|ui| {
+                    match self.screen {
+                        Screen::Input => self.ui_input(ui),
+                        Screen::Sync => self.ui_sync(ui),
+                    }
+                });
             });
-        });
     }
 }
 
