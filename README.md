@@ -7,7 +7,31 @@ folder on your computer.
 
 ![sync screen](docs/screenshot.png)
 
-## What it does
+## Why?
+
+Many of us Nextcloud Memories users share albums with friends and family, so
+they can take part in our lives even at a distance.
+
+However, if they want to store copies of photos and videos, there's no
+efficient way to download the whole album **incrementally**. They have a choice
+between downloading a giant Zip file once, or tediously downloading photos
+individually.
+
+Furthermore, when you — the Memories user — add old photos to an album shared
+with them, these photos aren't added to the end of the album; rather, they
+are often added to the album timeline at the time they were taken.  This means
+that friends and family who want an up-to-date copy of all photos have to
+remember which photos they've downloaded so they can deduce which ones they
+haven't... or re-download the entire album all over again.
+
+This app solves that problem.  You can just give a copy of this app to them,
+ask them to run it, paste an album link, then select the folder where they
+want the photos and videos to be downloaded to.
+
+## How it works
+
+After downloading the app (from the Releases page), you can run the app.
+A window pops up.  You can then:
 
 1. **Paste** the Memories album share link
    (`https://<server>/apps/memories/a/<token>`).
