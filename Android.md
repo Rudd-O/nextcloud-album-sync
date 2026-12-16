@@ -114,6 +114,26 @@ the Android screen one-to-one; tap coordinates below are in those pixels.
   the activity never finishes, so system back cannot be exercised here at
   all. Verify back behaviour from the code (no `BackHandler`: the default
   activity finish applies) or on a real device.
+- **The display stack lies; trust it little**: Waydroid exposes each
+  Android activity as its own Wayland surface (`app_id`
+  `waydroid.<package>`) and sway's tiling layout arranges them side by
+  side — that is the "apps opening all side by side" look; unfocused
+  surfaces linger as stale columns. Make it behave like a device with
+  `swaymsg for_window "[app_id=\"^waydroid.\"] fullscreen enable"` plus
+  the same command without `for_window` to fix the current surfaces
+  (`SWAYSOCK` from `/run/user/1000/sway-ipc*.sock`). Even fullscreen, the
+  surfaces carry no status bar, nav glyphs render partially, and taps on
+  them — sometimes even `waydroid app launch` — have no effect: frozen
+  surface compositing on the wlroots X11 backend. A clean boot does show
+  the real thing (Lineage home, status bar, notification shade,
+  three-button nav), so the missing chrome is a compositor artifact, not
+  the image and not the app. System back/home therefore cannot be
+  verified on this VM; verify from the code (no `BackHandler`: the
+  default activity finish applies) or on a real device.
+  `waydroid app list` enumerates LAUNCHER-category apps only, so a
+  missing launcher entry there proves nothing. Leave an app with
+  `waydroid app launch <package>`; reset the guest with
+  `waydroid session stop` and `start`.
 - Android-side input layout, if a different physical layout is ever needed:
   Settings → Languages & input → Physical keyboard → `wayland_keyboard`, add
   layouts, switch with Ctrl+Space (forum tip).
