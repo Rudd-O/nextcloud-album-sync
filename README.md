@@ -1,0 +1,127 @@
+# Nextcloud Album Sync
+
+A single-window desktop application (Windows / Linux) that performs **one-way
+incremental synchronization** of a [Nextcloud Memories](https://memories.gallery/)
+album — shared to you as a public hyperlink — from the remote server to a
+folder on your computer.
+
+![sync screen](docs/screenshot.png)
+
+## What it does
+
+1. **Paste** the Memories album share link
+   (`https://<server>/apps/memories/a/<token>`).
+2. **Select** the target folder for synchronization.
+3. Press **Synchronize**.
+
+The app then:
+
+* lists every file of the album (name + size) through the Memories public
+  album API,
+* lists the files already present in the target folder (name + size),
+* downloads — from byte 0, no resume — every album file whose name or size
+  does not match the local copy, and saves it under the remote file name,
+* shows live progress (files synced / total, bytes present / total album
+  bytes, files remaining) in a progress bar,
+* logs every non-fatal error (a failed single download never interrupts the
+  rest of the sync) into a text box that only appears when an error occurred,
+* finishes with the progress bar at 100% and a clear *Download finished*
+  indication (the animation stops).
+
+Fatal errors (album listing, target-folder inspection) stop the sync and are
+logged the same way.
+
+Additional guarantees:
+
+* **Safe file names** — remote names are sanitized to be valid on FAT32 /
+  NTFS / ext4 (forbidden characters replaced, trailing dots/spaces removed,
+  reserved Windows device names prefixed, 255-byte limit, deterministic
+  collision suffixes), so clients never hit invalid-file-name errors.
+* **Network timeouts** — if no data arrives for 30 s during a listing or a
+  download, that request is abandoned and the app moves on.
+* **Clean shutdown** — closing the window interrupts all in-flight downloads
+  immediately (partial `.part` temp files are removed; completed files are
+  renamed atomically, so no half-written files are ever left behind) and the
+  process exits.
+* **Incremental** — re-running the sync only fetches files that are missing
+  or whose size changed.
+
+## Building
+
+### Linux x64 (native)
+
+```sh
+cargo build --release
+# -> target/release/nextcloud-album-sync
+```
+
+Requires a C toolchain and OpenSSL development headers (for TLS):
+`openssl-devel` (Fedora) / `libssl-dev` (Debian/Ubuntu).
+
+### Windows x64 (cross-compiled from Linux)
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+# Fedora: sudo dnf install mingw64-gcc   (Debian: apt install mingw-w64)
+cargo build --release --target x86_64-pc-windows-gnu
+# -> target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe
+```
+
+The `.exe` is a self-contained native Windows binary (TLS via the Windows
+schannel API, OpenGL loaded at runtime — no additional runtime installs
+needed beyond a graphics driver).
+
+### Tests
+
+```sh
+cargo test
+```
+
+The test suite covers filename sanitization, share-link parsing, the
+incremental diff/plan logic, and full end-to-end sync runs (happy path,
+mismatches, download errors, fatal listing errors, timeouts, truncated
+transfers, cancellation, concurrency) against a mock Nextcloud server.
+
+## Using it
+
+1. In Nextcloud Memories, open the album → *Share* → enable the public link
+   and **copy the link** (it looks like
+   `https://cloud.example.com/apps/memories/a/AbCdEf123`).
+2. Start the app, paste the link, pick a target folder, press *Synchronize*.
+
+Notes:
+
+* Only Memories **album** share links are supported
+  (`.../apps/memories/a/<token>`), including Nextcloud installs under a
+  sub-directory (`.../index.php/apps/memories/a/<token>`). Files-app public
+  link shares (`/s/<token>`) are rejected with a hint.
+* Files are matched by **name + size**; a local file that matches both is
+  never re-downloaded.
+* The share link must stay valid (not expired / password-protected links are
+  not supported).
+
+## Architecture
+
+```
+src/
+  main.rs            entry point; runs the window, handles close-during-sync
+  ui.rs              the single sync screen (egui)
+  lib.rs             library core (unit-testable without a display)
+  memories/
+    link.rs          share-link parsing
+    client.rs        Memories public album API client (list + stream)
+  sync/
+    cancel.rs        watch-channel cancellation (interrupts stalled downloads)
+    engine.rs        sync orchestration, temp-file guards, atomic saves
+    plan.rs          incremental diff (name+size) & deterministic name mapping
+    progress.rs      atomic progress state shared with the UI thread
+  sanitize.rs        FAT32/NTFS/ext4-safe file names
+  local.rs           local folder scanning
+tests/
+  integration.rs     end-to-end tests against a mock Memories server
+```
+
+The sync runs on a dedicated worker thread with its own tokio runtime; the UI
+thread only polls atomic progress state, so the window stays responsive.
+Downloads run 4-at-a-time; each enforces a 30 s no-data idle timeout and can
+be cancelled mid-stream.

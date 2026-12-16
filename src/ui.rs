@@ -1,0 +1,421 @@
+//! The single sync screen of the application (egui front-end).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use nextcloud_album_sync::memories::{MemoriesClient, parse_share_link};
+use nextcloud_album_sync::sync::cancel::{CancelSender, cancel_channel};
+use nextcloud_album_sync::sync::engine::{Outcome, SyncEngine};
+use nextcloud_album_sync::sync::progress::{Phase, ProgressSnapshot, SyncProgress};
+
+/// Handle to a running sync, published to `main` so that closing the window
+/// can interrupt all tasks and exit cleanly.
+pub struct RunningSync {
+    /// Signals the sync worker to abort.
+    pub cancel: CancelSender,
+    /// Set by the worker thread once it has fully shut down.
+    pub finished: Arc<AtomicBool>,
+}
+
+/// Which screen is shown. The app has exactly one screen (the sync screen);
+/// it swaps between its input state and its progress state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Input,
+    Sync,
+}
+
+pub struct SyncApp {
+    share_url: String,
+    target_dir: Option<PathBuf>,
+    input_error: Option<String>,
+    screen: Screen,
+
+    /// Live progress state, shared with the sync worker thread.
+    progress: Arc<SyncProgress>,
+    /// Receiver for the worker's final outcome.
+    outcome_rx: Option<mpsc::Receiver<Result<Outcome, String>>>,
+    /// Filled once the outcome arrived.
+    outcome: Option<Outcome>,
+
+    /// Shared with `main` for shutdown-on-close.
+    shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>,
+}
+
+impl SyncApp {
+    pub fn new(shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>) -> Self {
+        Self {
+            share_url: String::new(),
+            target_dir: None,
+            input_error: None,
+            screen: Screen::Input,
+            progress: Arc::new(SyncProgress::new()),
+            outcome_rx: None,
+            outcome: None,
+            shutdown,
+        }
+    }
+
+    /// Validates the inputs and starts the sync on a worker thread.
+    fn start_sync(&mut self) {
+        self.input_error = None;
+
+        // 1. The pasted share link.
+        let link = match parse_share_link(&self.share_url) {
+            Ok(link) => link,
+            Err(e) => {
+                self.input_error = Some(e.to_string());
+                return;
+            }
+        };
+
+        // 2. The target folder.
+        let Some(target) = self.target_dir.clone() else {
+            self.input_error = Some("Please select a target folder for synchronization.".into());
+            return;
+        };
+        if !target.is_dir() {
+            self.input_error =
+                Some(format!("Target folder does not exist: {}", target.display()));
+            return;
+        }
+
+        let client = match MemoriesClient::new(&link.base_url, &link.token) {
+            Ok(client) => client,
+            Err(e) => {
+                self.input_error = Some(format!("Cannot reach the server: {e}"));
+                return;
+            }
+        };
+
+        let engine = SyncEngine::new(client, target);
+        let progress = Arc::new(SyncProgress::new());
+        self.progress = Arc::clone(&progress);
+
+        let (cancel_tx, cancel_rx) = cancel_channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_for_worker = Arc::clone(&finished);
+        let (tx, rx) = mpsc::channel();
+
+        // The worker owns its own tokio runtime; the UI thread never blocks.
+        let spawned = std::thread::Builder::new()
+            .name("sync-worker".into())
+            .spawn(move || {
+                let outcome = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt
+                        .block_on(engine.run(progress, cancel_rx))
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(format!("cannot start the async runtime: {e}")),
+                };
+                let _ = tx.send(outcome);
+                finished_for_worker.store(true, SeqCst);
+            });
+
+        match spawned {
+            Ok(_) => {}
+            Err(e) => {
+                self.input_error = Some(format!("Cannot start the sync worker: {e}"));
+                return;
+            }
+        }
+
+        // Publish to `main` so closing the window interrupts the sync.
+        *self.shutdown.lock().unwrap_or_else(|e| e.into_inner()) = Some(RunningSync {
+            cancel: cancel_tx,
+            finished,
+        });
+
+        self.outcome_rx = Some(rx);
+        self.outcome = None;
+        self.screen = Screen::Sync;
+    }
+
+    /// Picks up the worker's final outcome, if it arrived.
+    fn poll_outcome(&mut self) {
+        let Some(rx) = self.outcome_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(outcome)) => {
+                self.outcome = Some(outcome);
+                self.outcome_rx = None;
+            }
+            Ok(Err(msg)) => {
+                // Fatal failure already logged + phase set by the engine;
+                // this is only a belt-and-braces message.
+                self.progress.log_error(format!("sync aborted: {msg}"));
+                self.progress.set_phase(Phase::Failed);
+                self.outcome_rx = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                // The worker thread died without reporting (e.g. panic).
+                self.progress
+                    .log_error("the sync worker stopped unexpectedly".to_string());
+                self.progress.set_phase(Phase::Failed);
+                self.outcome_rx = None;
+            }
+        }
+    }
+}
+
+impl eframe::App for SyncApp {
+    /// Runs before every UI pass (also while the window is hidden): poll the
+    /// worker and keep repainting while a sync is in flight.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_outcome();
+        if self.screen == Screen::Sync {
+            let phase = self.progress.phase();
+            if phase == Phase::Listing || phase == Phase::Downloading {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.add_space(10.0);
+                match self.screen {
+                    Screen::Input => self.ui_input(ui),
+                    Screen::Sync => self.ui_sync(ui),
+                }
+            });
+        });
+    }
+}
+
+impl SyncApp {
+    /// The startup state: share-link field, folder picker, Synchronize button.
+    fn ui_input(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Nextcloud Album Sync");
+        ui.add_space(4.0);
+        ui.label("Download a Memories album (shared via public link) to a local folder.");
+        ui.add_space(14.0);
+
+        // Field 1: the share link.
+        ui.label("Nextcloud share link:");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.share_url)
+                .hint_text("https://cloud.example.com/apps/memories/a/…"),
+        );
+        ui.add_space(10.0);
+
+        // Field 2: the target folder.
+        ui.label("Target folder for synchronization:");
+        ui.horizontal(|ui| {
+            if ui.button("Select folder…").clicked() {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Select target folder for synchronization")
+                    .pick_folder()
+                {
+                    self.target_dir = Some(dir);
+                    self.input_error = None;
+                }
+            }
+            match &self.target_dir {
+                Some(path) => {
+                    ui.label(egui::RichText::new(path.display().to_string()).monospace());
+                }
+                None => {
+                    ui.weak("no folder selected");
+                }
+            }
+        });
+        ui.add_space(18.0);
+
+        if let Some(err) = &self.input_error {
+            ui.colored_label(egui::Color32::from_rgb(220, 60, 50), err);
+            ui.add_space(8.0);
+        }
+
+        // The button; hidden as soon as the sync starts.
+        if ui
+            .add(egui::Button::new("Synchronize").min_size(egui::vec2(160.0, 28.0)))
+            .clicked()
+        {
+            self.start_sync();
+        }
+    }
+
+    /// The progress state: progress bar (where the button was), labels and
+    /// the error text box.
+    fn ui_sync(&mut self, ui: &mut egui::Ui) {
+        let snap = self.progress.snapshot();
+
+        match snap.phase {
+            Phase::Listing => {
+                ui.label("Listing album files…");
+                ui.add(
+                    egui::ProgressBar::new(0.0)
+                        .animate(true)
+                        .show_percentage(),
+                );
+            }
+            Phase::Downloading => {
+                let fraction = progress_fraction(&snap);
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .animate(fraction < 1.0)
+                        .show_percentage(),
+                );
+                ui.label(downloading_label(&snap));
+            }
+            Phase::Finished => {
+                // 100% and clearly finished: no animation.
+                ui.add(
+                    egui::ProgressBar::new(1.0)
+                        .animate(false)
+                        .fill(egui::Color32::from_rgb(76, 165, 80))
+                        .show_percentage(),
+                );
+                let mut msg = format!(
+                    "Download finished — {} file(s), {} total.",
+                    snap.total_files,
+                    fmt_bytes(snap.total_bytes)
+                );
+                if let Some(o) = &self.outcome {
+                    msg += &format!(
+                        " {} file(s) downloaded this run.",
+                        o.downloaded_files
+                    );
+                }
+                if !snap.errors.is_empty() {
+                    msg += &format!(
+                        " {} error(s) occurred — see the log below.",
+                        snap.errors.len()
+                    );
+                }
+                ui.label(msg);
+            }
+            Phase::Failed => {
+                let fraction = progress_fraction(&snap);
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .animate(false)
+                        .fill(egui::Color32::from_rgb(220, 60, 50))
+                        .show_percentage(),
+                );
+                ui.label("Sync failed — see the error log below.");
+            }
+            Phase::Cancelled => {
+                ui.add(egui::ProgressBar::new(progress_fraction(&snap)).animate(false));
+                ui.label("Cancelling…");
+            }
+        }
+
+        // Error text box: only appears when an error took place.
+        if !snap.errors.is_empty() {
+            ui.add_space(10.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(egui::RichText::new("Errors").strong());
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        for err in &snap.errors {
+                            ui.label(egui::RichText::new(err).monospace().small());
+                        }
+                    });
+            });
+        }
+    }
+}
+
+/// Progress fraction: bytes present locally over album bytes (falling back to
+/// file counts when the server reported no sizes at all).
+fn progress_fraction(snap: &ProgressSnapshot) -> f32 {
+    if snap.total_bytes > 0 {
+        (snap.done_bytes as f64 / snap.total_bytes as f64) as f32
+    } else if snap.total_files > 0 {
+        (snap.done_files as f64 / snap.total_files as f64) as f32
+    } else {
+        1.0
+    }
+}
+
+fn downloading_label(snap: &ProgressSnapshot) -> String {
+    let remaining = snap.total_files.saturating_sub(snap.done_files);
+    format!(
+        "{} / {} file(s) synced — {} / {} ({} file(s) to go)",
+        snap.done_files,
+        snap.total_files,
+        fmt_bytes(snap.done_bytes),
+        fmt_bytes(snap.total_bytes),
+        remaining
+    )
+}
+
+/// Human-readable byte count.
+fn fmt_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_formatting() {
+        assert_eq!(fmt_bytes(0), "0 B");
+        assert_eq!(fmt_bytes(512), "512 B");
+        assert_eq!(fmt_bytes(1024), "1.0 KiB");
+        assert_eq!(fmt_bytes(1536), "1.5 KiB");
+        assert_eq!(fmt_bytes(5 * 1024 * 1024), "5.0 MiB");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024), "3.5 GiB");
+    }
+
+    #[test]
+    fn progress_fraction_edge_cases() {
+        let mut snap = ProgressSnapshot {
+            phase: Phase::Downloading,
+            total_files: 0,
+            total_bytes: 0,
+            done_files: 0,
+            done_bytes: 0,
+            errors: vec![],
+        };
+        // Empty album: nothing to do, show full.
+        assert_eq!(progress_fraction(&snap), 1.0);
+        snap.total_files = 3;
+        snap.total_bytes = 300;
+        snap.done_files = 1;
+        snap.done_bytes = 100;
+        assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
+        // No sizes reported: fall back to file counts.
+        snap.total_bytes = 0;
+        assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn downloading_label_mentions_all_counts() {
+        let snap = ProgressSnapshot {
+            phase: Phase::Downloading,
+            total_files: 10,
+            total_bytes: 1000,
+            done_files: 4,
+            done_bytes: 400,
+            errors: vec![],
+        };
+        let label = downloading_label(&snap);
+        assert!(label.contains("4 / 10"));
+        assert!(label.contains("400 B / 1000 B"));
+        assert!(label.contains("6 file(s) to go"));
+    }
+}
