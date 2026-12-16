@@ -86,8 +86,8 @@ Prebuilt binaries for both platforms are attached to every
 * `nextcloud-album-sync-<version>-linux-x86_64` — Linux x64
 * `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
 
-There is nothing to install — download the asset for your platform and run
-it.
+There is **no installer** — the app is a single portable binary you can
+run directly: download the asset for your platform and run it.
 
 **Windows x64:** download the `.exe` and double-click it. It is
 self-contained (TLS via the Windows schannel API, OpenGL loaded at
