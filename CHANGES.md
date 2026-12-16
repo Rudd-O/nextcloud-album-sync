@@ -5,6 +5,19 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Docs: `SPEC.md` reorganised into the behaviour every version shares
+(*Sync screen*, *Synchronization*) plus per-platform sections (*Desktop
+expectations*, *Android expectations*).
+
+Docs: the release procedure checks feature parity across the four
+editions (Windows / Linux / macOS / Android) before tagging.
+
+Android: the error log is a bounded, scrollable list of every error
+instead of the last five plus a "+N more" line.
+
+Android: while a sync runs the screen reminds the user that exiting the
+app interrupts the transfer.
+
 Docs: `Android.md` — remote on-device testing guide for the Android app on
 the Waydroid VM `android-app-tester`: bombshell/qrexec semantics, screen
 capture and synthetic input, APK transfer, install/launch via the waydroid

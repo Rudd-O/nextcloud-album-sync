@@ -168,7 +168,8 @@ Android screen shows them as labels below the bar.  The bar keeps moving
 even during one big video, because it tracks in-flight bytes, not just
 completed files.  A single failed download never interrupts the rest of
 the sync: non-fatal errors are logged into a list that only appears when
-an error occurred; fatal errors (album listing, target-folder inspection)
+an error occurred — a scrollable box on desktop, a scrollable list on
+Android; fatal errors (album listing, target-folder inspection)
 stop the sync and are logged the same way.  The sync ends with the
 progress bar at 100% and a clear *Download finished* indication.
 
@@ -188,7 +189,9 @@ only the new or changed files are downloaded.
 * **Closing the window is safe** — in-flight downloads are interrupted
   immediately, partial `.part` temp files are removed, and completed files
   are renamed atomically, so no half-written files are ever left behind.
-  On Android the **Cancel** button does the same on purpose.
+  On Android the **Cancel** button does the same on purpose, and leaving
+  the app (back button, home gesture) interrupts the sync too — the
+  screen reminds you of that while a sync runs.
 
 ## License
 

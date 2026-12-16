@@ -135,14 +135,19 @@ Compose rendering, real network stacks).
 ### Releasing
 
 1. Follow all steps listed in *Making changes safely*.
-2. Bump the version in `Cargo.toml` (`[package] version`) — the single
+2. Check feature parity across the app's editions — the desktop binaries
+   (Windows / Linux / macOS) and the Android APK: walk the shared
+   `SPEC.md` sections (*Sync screen*, *Synchronization*) against every
+   edition; every difference must be intentional and documented in the
+   platform sections (*Desktop expectations*, *Android expectations*).
+3. Bump the version in `Cargo.toml` (`[package] version`) — the single
    source of truth; the Release workflow refuses tags that do not match
    it. Rename the `## Unreleased` section of `CHANGES.md` to
    `## <version> — <date>`.
-3. Stop for human review and ask the user before continuing.
-4. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
+4. Stop for human review and ask the user before continuing.
+5. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
    Use regular tag, not annotated one.
-5. Push to origin `master` and the tags. Pushing the tag triggers
+6. Push to origin `master` and the tags. Pushing the tag triggers
    `.github/workflows/release.yml`, which builds the Linux (native),
    Windows (cross-compiled), macOS (native, Apple Silicon + Intel) and
    Android (universal APK) release binaries and attaches them — as
@@ -158,7 +163,7 @@ Compose rendering, real network stacks).
    the `ANDROID_KEYSTORE_BASE64` + `ANDROID_KEYSTORE_PASS` repo secrets
    (a stable signing key); without them CI self-signs per run and
    sideload users must reinstall on update.
-6. Release notes: the `## <version>` section of `CHANGES.md` becomes the
+7. Release notes: the `## <version>` section of `CHANGES.md` becomes the
    release notes; the workflow falls back to a literal "Release <tag>."
    line when the section is missing.
 

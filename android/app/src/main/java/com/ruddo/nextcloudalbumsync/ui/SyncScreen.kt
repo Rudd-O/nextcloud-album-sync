@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -110,6 +111,12 @@ fun SyncScreen(
                 ) {
                     Text("Cancel")
                 }
+                Text(
+                    "Do not exit the app while synchronizing — exiting " +
+                        "interrupts the transfer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 hintFor(state)?.let {
                     Text(
@@ -133,15 +140,17 @@ fun SyncScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                state.errors.takeLast(5).forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall)
-                }
-                if (state.errors.size > 5) {
-                    Text(
-                        "+${state.errors.size - 5} more",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                // Bounded, scrollable list: every error stays reachable
+                // (the desktop shows the same in its scrollable box).
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    state.errors.forEach {
+                        Text("• $it", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

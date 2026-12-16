@@ -106,9 +106,14 @@ the Android screen one-to-one; tap coordinates below are in those pixels.
   `windowfocus` is required because keyboard events go to the X window that
   holds input focus, and tapping the window does not set it.
 - **Special keys**: `Escape` and `Home` arrive as text-editing keys, not as
-  Android back/home. Navigate with on-screen buttons instead: on the home
-  screen, back ≈ (368,742), home ≈ (513,742), recents ≈ (654,742) in the
-  1024x768 layout; the recents tap was verified.
+  Android back/home. The guest's nav strip shows a single centered back
+  triangle (≈ (512,741) in the 1024x768 layout) — no home/recents glyphs.
+  Synthetic clicks on it, and edge swipes for gesture-nav back, do not
+  reach Android on this VM even though taps inside the app UI work; a
+  relaunch-state test (field text survives a back tap + relaunch) proved
+  the activity never finishes, so system back cannot be exercised here at
+  all. Verify back behaviour from the code (no `BackHandler`: the default
+  activity finish applies) or on a real device.
 - Android-side input layout, if a different physical layout is ever needed:
   Settings → Languages & input → Physical keyboard → `wayland_keyboard`, add
   layouts, switch with Ctrl+Space (forum tip).
