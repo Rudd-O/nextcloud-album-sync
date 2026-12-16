@@ -1,0 +1,29 @@
+# Test: run the full cargo test suite (unit tests + the end-to-end tests
+# against the mock Memories server) on pushes to master and on pull
+# requests, so breakage is caught before a tag triggers the Release
+# workflow. No packaging here — see release.yml.
+
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: cargo test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: cargo test
+        run: cargo test

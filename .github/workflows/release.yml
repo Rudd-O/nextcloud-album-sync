@@ -1,0 +1,126 @@
+# Release: build the Linux (native) and Windows (cross-compiled) binaries
+# and publish them as assets of a GitHub release — the artifacts users
+# install (README.md → Building). Triggered by a version tag push
+# (v<major>.<minor>.<micro>), or manually via workflow_dispatch with the
+# tag as an input: the workflow definition runs from the default branch
+# while the code is checked out from the tag, so even tags cut before this
+# workflow existed can be released that way (GitHub only dispatches a ref
+# whose own copy of the workflow declares the trigger). Simpler than the
+# full app-store flows (e.g. pulsejet/memories): no signing, no store
+# upload. No tests here — the Test workflow covers the code; this one
+# only packages and releases.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release, e.g. v0.2.0 — the app is checked out from this tag'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Package and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve the release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          # Tag push: the pushed tag; manual run: the 'tag' input.
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          # Must be a version tag v<major>.<minor>.<micro> (digits only;
+          # lightweight tags only — annotated tags are not produced by the
+          # release procedure) and a valid git ref (no newlines or other
+          # control characters to inject into $GITHUB_OUTPUT).
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::'$tag' is not a version tag (v<major>.<minor>.<micro> expected)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: Check the tag matches the crate version
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          cargo_version="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::tag $TAG does not match the crate version (Cargo.toml: ${cargo_version})"
+            exit 1
+          fi
+          echo "app version: ${version}"
+
+      - name: Set up the cross toolchain
+        run: |
+          set -eu
+          rustup target add x86_64-pc-windows-gnu
+          # mingw-w64 provides the cross linker for the Windows target.
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y mingw-w64
+          fi
+
+      - name: "Build (Linux native + Windows cross-compiled, release profile)"
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          cargo build --release
+          cargo build --release --target x86_64-pc-windows-gnu
+          version="${TAG#v}"
+          mkdir -p dist
+          cp target/release/nextcloud-album-sync \
+            "dist/nextcloud-album-sync-${version}-linux-x86_64"
+          cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
+            "dist/nextcloud-album-sync-${version}-windows-x86_64.exe"
+          file dist/*
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          # Release notes: the CHANGES.md entry for this version (the
+          # curated change log) when one exists; a literal fallback when
+          # there is none.
+          : > release-notes.md
+          if [ -f CHANGES.md ]; then
+            awk -v v="$version" '
+              /^## / { inside = ($2 == v); next }
+              inside
+            ' CHANGES.md > release-notes.md
+          fi
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${TAG}." > release-notes.md
+          fi
+          # Re-run safe: create the release when it is missing, then
+          # (re)upload the assets over any asset of the same name.
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file release-notes.md
+          gh release upload "$TAG" \
+            "dist/nextcloud-album-sync-${version}-linux-x86_64" \
+            "dist/nextcloud-album-sync-${version}-windows-x86_64.exe" \
+            --clobber
