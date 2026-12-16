@@ -105,7 +105,7 @@ fn handle_connection(mut stream: TcpStream, mock: &Mock) -> std::io::Result<()> 
     let path = target.split('?').next().unwrap_or(target);
     const BASE: &str = "/apps/memories";
 
-    if path == &format!("{BASE}/api/days") {
+    if path == format!("{BASE}/api/days") {
         if mock.days_stall {
             // Announce a JSON body, send nothing, hold the connection.
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n")?;

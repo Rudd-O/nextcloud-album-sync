@@ -59,6 +59,17 @@ impl SyncApp {
         }
     }
 
+    /// Opens the native directory-selection dialog.
+    fn pick_target_folder(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("Select target folder for synchronization")
+            .pick_folder()
+        {
+            self.target_dir = Some(dir);
+            self.input_error = None;
+        }
+    }
+
     /// Validates the inputs and starts the sync on a worker thread.
     fn start_sync(&mut self) {
         self.input_error = None;
@@ -212,13 +223,7 @@ impl SyncApp {
         ui.label("Target folder for synchronization:");
         ui.horizontal(|ui| {
             if ui.button("Select folder…").clicked() {
-                if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Select target folder for synchronization")
-                    .pick_folder()
-                {
-                    self.target_dir = Some(dir);
-                    self.input_error = None;
-                }
+                self.pick_target_folder();
             }
             match &self.target_dir {
                 Some(path) => {

@@ -61,10 +61,15 @@ Requires a C toolchain and OpenSSL development headers (for TLS):
 ### Windows x64 (cross-compiled from Linux)
 
 ```sh
+./scripts/build-windows.sh            # or: cargo build --release --target x86_64-pc-windows-gnu
+# -> target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe
+```
+
+Prerequisites (one-time):
+
+```sh
 rustup target add x86_64-pc-windows-gnu
 # Fedora: sudo dnf install mingw64-gcc   (Debian: apt install mingw-w64)
-cargo build --release --target x86_64-pc-windows-gnu
-# -> target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe
 ```
 
 The `.exe` is a self-contained native Windows binary (TLS via the Windows

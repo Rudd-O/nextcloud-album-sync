@@ -116,7 +116,7 @@ impl SyncEngine {
         let mut downloaded_files: u64 = 0;
         let mut downloaded_bytes: u64 = 0;
 
-        let mut downloads = futures::stream::iter(plan.downloads.into_iter())
+        let mut downloads = futures::stream::iter(plan.downloads)
             .map(|planned| {
                 let client = self.client.clone();
                 let target = self.target.clone();
