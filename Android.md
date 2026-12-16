@@ -491,3 +491,18 @@ All of the following were observed on the live VM, not assumed:
 - `media/0` under `/home/user/.local/share/waydroid/data/` is
   `drwxrwx--- 1023:1023`; touching inside it as `user` fails with
   Permission denied.
+- End-to-end sync of the Compose app (evening of 2026-12-16): the system
+  picker rejects the storage root itself ("Can't use this folder" —
+  Android's privacy guard), so a fresh folder was created in the picker,
+  granted with the persistable URI grant, and a 17-file / 603 MiB album
+  listed over the network and fully downloaded at ~38 MiB/s with live
+  counts/rate/ETA; the re-run reported "Album is up to date". The first
+  attempt exposed a real bug: `DocumentsContract.createDocument` had been
+  passed the tree URI, but the provider resolves its `EXTRA_URI` through
+  `getDocumentId`, which rejects `/tree/…` URIs with "Invalid URI" —
+  every download failed at creation until `SafStorage.create` passed the
+  parent's document URI instead.
+- Ctrl+V pastes the X11 clipboard into the share-link field (the
+  clipboard bridge works). `xdotool key` needs `windowfocus` first (a tap
+  does not set X input focus), and a synthetic XTEST long-press did not
+  raise the selection toolbar on this wlroots backend.

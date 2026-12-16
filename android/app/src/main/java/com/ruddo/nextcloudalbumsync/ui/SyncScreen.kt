@@ -160,13 +160,13 @@ private fun ProgressSection(state: UiState, snap: ProgressSnapshot) {
         else -> 1f
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (snap.phase == Phase.Downloading) {
+        if (snap.phase != Phase.Listing) {
             LinearProgressIndicator(
                 progress = { fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
-            // Listing / indeterminate phase.
+            // Indeterminate while listing.
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         val body = MaterialTheme.typography.bodyMedium
@@ -186,15 +186,17 @@ private fun ProgressSection(state: UiState, snap: ProgressSnapshot) {
         when (snap.phase) {
             Phase.Finished -> {
                 val o = state.outcome
-                Text(
-                    if (o != null && o.downloadedFiles > 0) {
-                        "Synced ${o.downloadedFiles} file(s) · ${Format.bytes(o.downloadedBytes)}"
-                    } else {
-                        "Album is up to date"
-                    },
-                    style = body,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                val synced = o?.downloadedFiles ?: 0L
+                val errCount = snap.errors.size
+                val text = when {
+                    synced > 0 && errCount == 0 ->
+                        "Synced $synced file(s) · ${Format.bytes(o?.downloadedBytes ?: 0L)}"
+                    synced > 0 ->
+                        "Synced $synced file(s) · $errCount error(s) — see the log below"
+                    errCount > 0 -> "Finished with $errCount error(s) — see the log below"
+                    else -> "Album is up to date"
+                }
+                Text(text, style = body, color = MaterialTheme.colorScheme.primary)
             }
             Phase.Failed -> Text(
                 "Sync failed — see errors above",

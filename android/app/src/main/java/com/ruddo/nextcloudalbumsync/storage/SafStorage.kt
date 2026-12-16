@@ -71,8 +71,14 @@ class SafStorage(private val context: Context, private val treeUri: Uri) : Targe
         try {
             // Replace an existing file so the provider cannot auto-suffix it.
             findChild(name)?.let { resolver.delete(it, null, null) }
+            // createDocument wants the parent's DOCUMENT uri (the provider
+            // resolves EXTRA_URI through getDocumentId, which rejects tree
+            // uris) — build it from the tree root.
+            val parentDoc = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri, DocumentsContract.getTreeDocumentId(treeUri),
+            )
             val doc = DocumentsContract.createDocument(
-                resolver, treeUri, "application/octet-stream", name,
+                resolver, parentDoc, "application/octet-stream", name,
             ) ?: throw StorageException("createDocument returned null")
             resolver.openOutputStream(doc)
                 ?: throw StorageException("openOutputStream returned null")
