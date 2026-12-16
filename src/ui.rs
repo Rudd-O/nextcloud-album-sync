@@ -1,18 +1,81 @@
-//! The single sync screen of the application (egui front-end).
+//! The single sync screen of the application (egui front-end) and the app
+//! entry points.
+//!
+//! This module lives in the library crate because the Android build needs
+//! the app (and its `android_main` entry) inside the lib's cdylib: the
+//! NativeActivity loads `libnextcloud_album_sync.so` and calls `android_main`
+//! (see android/AndroidManifest.xml and scripts/build-android.sh). The
+//! desktop binary (`src/main.rs`) is a thin wrapper around [`run_app`].
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use nextcloud_album_sync::memories::{MemoriesClient, parse_share_link};
-use nextcloud_album_sync::sync::cancel::{CancelSender, cancel_channel};
-use nextcloud_album_sync::sync::engine::{Outcome, SyncEngine};
-use nextcloud_album_sync::sync::progress::{Phase, ProgressSnapshot, SyncProgress};
+use crate::memories::{MemoriesClient, parse_share_link};
+use crate::sync::cancel::{CancelSender, cancel_channel};
+use crate::sync::engine::{Outcome, SyncEngine};
+use crate::sync::progress::{Phase, ProgressSnapshot, SyncProgress};
 
-/// Handle to a running sync, published to `main` so that closing the window
-/// can interrupt all tasks and exit cleanly.
+/// How long the entry point waits for the sync worker to shut down after the
+/// window was closed. In-flight downloads are interrupted immediately by the
+/// cancel signal; this is only a safety net (e.g. a local disk write in
+/// progress).
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Runs the window to completion, then interrupts any running sync and waits
+/// (bounded) for the worker to clean up. Shared by the desktop `main` and
+/// the Android `android_main` entry points.
+pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
+    // Shared with the app so the entry point can interrupt a running sync
+    // when the window is closed.
+    let shutdown: Arc<std::sync::Mutex<Option<RunningSync>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let shutdown_for_app = Arc::clone(&shutdown);
+
+    let result = eframe::run_native(
+        "Nextcloud Album Sync",
+        options,
+        Box::new(move |_cc| Ok(Box::new(SyncApp::new(shutdown_for_app.clone())))),
+    );
+
+    // The window was closed: interrupt all tasks and exit cleanly.
+    let running = shutdown
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(running) = running {
+        running.cancel.cancel();
+        // Wait (bounded) for the worker to abort in-flight downloads and
+        // remove partial temp files.
+        let deadline = Instant::now() + SHUTDOWN_GRACE;
+        while !running.finished.load(SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    result
+}
+
+/// Android entry point: the NativeActivity loads the cdylib and calls
+/// `android_main` when the activity is created. Returns when the activity is
+/// destroyed; the shutdown handling then mirrors the desktop path. If Android
+/// kills the process outright, the sync worker dies with it (in-flight
+/// `.part` files may be left behind — documented limitation).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Nextcloud Album Sync"),
+        android_app: Some(app),
+        ..Default::default()
+    };
+    let _ = run_app(options);
+}
+
+/// Handle to a running sync, published to the entry point (`run_app`) so
+/// that closing the window can interrupt all tasks and exit cleanly.
 pub struct RunningSync {
     /// Signals the sync worker to abort.
     pub cancel: CancelSender,
@@ -62,7 +125,10 @@ impl SyncApp {
         }
     }
 
-    /// Opens the native directory-selection dialog.
+    /// Opens the native directory-selection dialog (desktop only — Android
+    /// has no picker yet; the target folder is typed as a path there, see
+    /// `ui_input`).
+    #[cfg(not(target_os = "android"))]
     fn pick_target_folder(&mut self) {
         if let Some(dir) = rfd::FileDialog::new()
             .set_title("Select target folder for synchronization")
@@ -243,21 +309,55 @@ impl SyncApp {
         );
         ui.add_space(10.0);
 
-        // Field 2: the target folder.
+        // Field 2: the target folder. Desktop picks it with the native
+        // dialog; Android has no picker yet (SAF porting is future work),
+        // so the full path is typed — that requires the "All files access"
+        // (MANAGE_EXTERNAL_STORAGE) permission granted in Settings.
         ui.label("Target folder for synchronization:");
-        ui.horizontal(|ui| {
-            if ui.button("Select folder…").clicked() {
-                self.pick_target_folder();
+        #[cfg(target_os = "android")]
+        {
+            ui.weak(
+                "Grant “All files access” (Settings → Apps → Nextcloud Album \
+                 Sync → Files and media), then type the full folder path.",
+            );
+            ui.add_space(4.0);
+            let mut path = self
+                .target_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut path)
+                        .hint_text("/storage/emulated/0/Download/Album"),
+                )
+                .changed()
+            {
+                // Store exactly what was typed (round-trips into the field
+                // without cursor jumps); emptiness is checked trimmed.
+                self.target_dir = if path.trim().is_empty() {
+                    None
+                } else {
+                    Some(std::path::PathBuf::from(path.as_str()))
+                };
             }
-            match &self.target_dir {
-                Some(path) => {
-                    ui.label(egui::RichText::new(path.display().to_string()).monospace());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            ui.horizontal(|ui| {
+                if ui.button("Select folder…").clicked() {
+                    self.pick_target_folder();
                 }
-                None => {
-                    ui.weak("no folder selected");
+                match &self.target_dir {
+                    Some(path) => {
+                        ui.label(egui::RichText::new(path.display().to_string()).monospace());
+                    }
+                    None => {
+                        ui.weak("no folder selected");
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.add_space(18.0);
 
         if let Some(err) = &self.input_error {

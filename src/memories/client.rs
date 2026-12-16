@@ -68,17 +68,83 @@ pub struct MemoriesClient {
     idle_timeout: Duration,
 }
 
+/// Android-only TLS wiring (compiled out on every other target):
+///
+/// * installs `ring` as the process-wide rustls crypto provider — reqwest
+///   is built `rustls-no-provider` on Android;
+/// * the roots are loaded from the Android *system* CA store (see
+///   [`android_system_roots`]).
+#[cfg(target_os = "android")]
+fn android_tls_init() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // ring lacks the post-quantum KEMs (hence the deprecation) but
+        // cross-compiles cleanly with the NDK; aws-lc-rs — the
+        // post-quantum-capable provider — would need CMake. Already
+        // installed → Err, which is fine: one provider per process.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+/// The Android system CA bundle as a reqwest `Certificate`.
+///
+/// Reads the PEM files the system keeps under `/system/etc/security/cacerts`
+/// and the Conscrypt APEX. The JVM-based rustls-platform-verifier that
+/// reqwest would otherwise use cannot run in a pure-Rust NativeActivity app
+/// (it needs a Kotlin component compiled into the APK, and aborts the
+/// process when it is missing); user-installed CA certificates are not
+/// visible to a pure-Rust app either — a self-signed-certs Nextcloud needs
+/// the desktop build, or a future custom-roots option.
+#[cfg(target_os = "android")]
+fn android_system_roots() -> Result<Vec<reqwest::tls::Certificate>, MemoriesError> {
+    // On modern Android /system/etc/security/cacerts points at the
+    // Conscrypt APEX; try both and use the first that yields certificates.
+    const DIRS: [&str; 2] = [
+        "/system/etc/security/cacerts",
+        "/apex/com.android.conscrypt/cacerts",
+    ];
+    for dir in DIRS {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut bundle = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // System CAs are PEM files named <hash>.<n>.
+            if path.extension().and_then(|e| e.to_str()) != Some("0") {
+                continue;
+            }
+            if let Ok(pem) = std::fs::read(&path) {
+                bundle.extend_from_slice(&pem);
+            }
+        }
+        if bundle.is_empty() {
+            continue;
+        }
+        // from_pem_bundle yields one Certificate per PEM block.
+        return reqwest::tls::Certificate::from_pem_bundle(&bundle)
+            .map_err(|e| MemoriesError::Network(format!("bad system CA bundle: {e}")));
+    }
+    Err(MemoriesError::Network(
+        "no system CA certificates found on this Android device".to_string(),
+    ))
+}
+
 impl MemoriesClient {
     /// Builds a client for the Memories app at `base_url`
     /// (e.g. `https://cloud.example.com/apps/memories`), authenticating
     /// public-share requests with `token`.
     pub fn new(base_url: &str, token: &str) -> Result<Self, MemoriesError> {
+        #[cfg(target_os = "android")]
+        android_tls_init();
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             reqwest::header::HeaderName::from_static("ocs-apirequest"),
             reqwest::header::HeaderValue::from_static("true"),
         );
-        let http = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .user_agent(concat!("nextcloud-album-sync/", env!("CARGO_PKG_VERSION")))
             // Nextcloud's security middleware rejects API calls that do not
             // identify themselves as API requests with *412 CSRF check
@@ -86,7 +152,12 @@ impl MemoriesClient {
             // `requesttoken`; headless clients must send this header instead
             // — the Memories e2e suite does the same).
             .default_headers(headers)
-            .connect_timeout(CONNECT_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT);
+        // Supplying explicit roots also bypasses reqwest's JVM-dependent
+        // platform verifier on Android (see Cargo.toml).
+        #[cfg(target_os = "android")]
+        let builder = builder.tls_certs_only(android_system_roots()?);
+        let http = builder
             .build()
             .map_err(|e| MemoriesError::Network(e.to_string()))?;
         Ok(Self {

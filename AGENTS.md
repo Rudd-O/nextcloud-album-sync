@@ -8,21 +8,25 @@ and literal** — state what is, without marketing language.
 
 ## The project
 
-A single-window Rust desktop application (Linux / Windows / macOS) that performs
+A single-window Rust application (Linux / Windows / macOS / Android) that performs
 one-way *incremental* synchronization of a Nextcloud Memories album
 (shared to the user as a public hyperlink) into a local folder: it lists
 the album and the target folder by name + size, downloads only the
 mismatches (from byte 0, no resume), saves them under FAT32 / NTFS /
-ext4-safe names, and shows live progress and transfer rate while it
-runs. Built with egui (`eframe`, glow backend); TLS via `native-tls`
-(schannel on Windows, OpenSSL on Linux), so a Windows build needs only
-a linker, no OpenSSL.
+ext4-safe names, and shows live progress, transfer rate and ETA while it
+runs. Built with egui (`eframe`, glow backend). Desktop TLS via
+`native-tls` (schannel on Windows, OpenSSL on Linux), so a Windows build
+needs only a linker, no OpenSSL; Android uses `rustls` with roots read
+from the Android system CA store (see `Developer.md`).
 
 ## Document map
 
 - `SPEC.md` — the full application specification, self-contained.
-- `README.md` — the user-facing documentation (building, including
-  native Windows builds, usage, architecture overview).
+- `README.md` — the user-facing documentation (downloading and running
+  the prebuilt binaries, usage).
+- `Developer.md` — developer documentation: building from source (all
+  platforms, including the Android APK), tests, code structure.
+- `CHANGES.md` — the change log (procedure below).
 - `.github/workflows/release.yml` — the release pipeline (tag-triggered;
   procedure below).
 - `.github/workflows/test.yml` — `cargo test` on pushes to `master` and
@@ -32,20 +36,26 @@ a linker, no OpenSSL.
 
 ## Code structure
 
-- `src/lib.rs` — the library core, testable without a display:
-  `sanitize` (FAT32 / NTFS / ext4-safe file names), `memories` (share-link
-  parsing + the public Memories album API client), `sync` (incremental
-  plan, engine, progress counters, cancellation), `local` (target-folder
-  scanning).
-- `src/main.rs` + `src/ui.rs` — the binary: window entry point (close =
-  cancel + clean exit) and the single sync screen (egui).
+- `src/lib.rs` + `src/ui.rs` — the library: the UI-free core
+  (`sanitize` — FAT32 / NTFS / ext4-safe file names, `memories` —
+  share-link parsing + the public Memories album API client, `sync` —
+  incremental plan, engine, progress counters, cancellation, `local` —
+  target-folder scanning) plus the `ui` module (the single sync screen,
+  egui) and the app entry points (`run_app`; `android_main` for the
+  Android cdylib). The front end lives in the library crate because the
+  Android build packages the lib's cdylib.
+- `src/main.rs` — the thin desktop entry point.
 - `tests/integration.rs` — end-to-end sync tests against a mock Memories
   server; no network access needed.
+- `android/AndroidManifest.xml`, `scripts/setup-android.sh`,
+  `scripts/build-android.sh` — the Android APK build (see `Developer.md`).
 
 ## Standards
 
-- Library code stays UI-free: the egui front end lives in the binary
-  crate and talks to the core only through the library's public API.
+- The core modules (`memories`, `sync`, `sanitize`, `local`) stay UI-free
+  and testable without a display; the egui front end (`src/ui.rs`) lives
+  in the library crate because the Android build packages the lib's
+  cdylib, and the desktop binary is a thin wrapper around it.
 - Progress state is atomic (`SyncProgress`) so the UI thread never blocks
   on the sync worker; in-flight bytes are tracked per download with an
   RAII guard.
@@ -77,42 +87,52 @@ Generally you will be using the following loop:
 1. `cargo test` — the full suite (unit + mock-server integration).
 2. `cargo clippy --all-targets` — keep it warning-free.
 3. Build what you touched: `cargo build --release`, and — when build,
-   TLS or linker-affecting code changes — the cross target too:
-   `cargo build --release --target x86_64-pc-windows-gnu`.
+   TLS or linker-affecting code changes — the other targets too:
+   `cargo build --release --target x86_64-pc-windows-gnu` and
+   `./scripts/build-android.sh` (the APK; needs `scripts/setup-android.sh`
+   once).
 4. Check specification `SPEC.md` for correctness and update.
 5. Check user documentation for correctness and update.
 6. Check no production credentials or private data is about to be
    checked in. (Obviously fixtures and test credentials are fine.)
    Erase them from any code about to be checked in.
 7. Check no temporary or throwaway code is about to be checked in.
-8. Commit when the work you've been tackling is done.
+8. Add a `CHANGES.md` entry under `## Unreleased` (see below).
+9. Commit when the work you've been tackling is done.
 
 ### Releasing
 
 1. Follow all steps listed in *Making changes safely*.
 2. Bump the version in `Cargo.toml` (`[package] version`) — the single
    source of truth; the Release workflow refuses tags that do not match
-   it.
+   it. Rename the `## Unreleased` section of `CHANGES.md` to
+   `## <version> — <date>`.
 3. Stop for human review and ask the user before continuing.
 4. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
    Use regular tag, not annotated one.
 5. Push to origin `master` and the tags. Pushing the tag triggers
    `.github/workflows/release.yml`, which builds the Linux (native),
-   Windows (cross-compiled) and macOS (native, Apple Silicon + Intel)
-   release binaries and attaches them — as
+   Windows (cross-compiled), macOS (native, Apple Silicon + Intel) and
+   Android (arm64 APK) release binaries and attaches them — as
    `nextcloud-album-sync-<version>-linux-x86_64`,
    `nextcloud-album-sync-<version>-windows-x86_64.exe`,
-   `nextcloud-album-sync-<version>-macos-arm64` and
-   `nextcloud-album-sync-<version>-macos-x86_64` — to the GitHub
+   `nextcloud-album-sync-<version>-macos-arm64`,
+   `nextcloud-album-sync-<version>-macos-x86_64` and
+   `nextcloud-album-sync-<version>-android-arm64.apk` — to the GitHub
    release of the tag. The workflow is re-run safe (it creates the
    release when missing and re-uploads with `--clobber`) and accepts a
    `workflow_dispatch` tag input, so tags cut before the workflow existed
    can still be released.
-6. Release notes: when `CHANGES.md` exists, the `## <version>` section
-   for the tag becomes the release notes; otherwise the workflow falls
-   back to a literal "Release <tag>." line. If you start keeping
-   `CHANGES.md`, keep it newest-first and add an entry on every release;
-   do not rewrite existing entries.
+6. Release notes: the `## <version>` section of `CHANGES.md` becomes the
+   release notes; the workflow falls back to a literal "Release <tag>."
+   line when the section is missing.
+
+### CHANGES.md
+
+`CHANGES.md` is the change log: concise, newest first, a few literal
+lines per entry (what changed, no marketing). Work in progress is
+recorded under `## Unreleased`; at release, that section is renamed to
+`## <version> — <date>`. Do not rewrite existing entries.
 
 ### Verifying work
 

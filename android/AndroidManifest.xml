@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Manifest for the sideloaded APK, linked by scripts/build-android.sh with
+  aapt2. The script passes the SDK levels and the version from Cargo.toml
+  as aapt2 flags (min-sdk-version 24, target-sdk-version 35, version-code
+  N, version-name X); the single source of truth for the version stays
+  Cargo.toml.
+
+  MANAGE_EXTERNAL_STORAGE ("All files access") is what lets the app write
+  the album into a folder of the user's choice through plain file I/O —
+  the Storage Access Framework port is future work. It is a *special*
+  permission: the user grants it in Settings (Apps → Nextcloud Album Sync →
+  Files and media → All files access); a pure-Rust app without a Java
+  layer cannot raise the grant dialog itself.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.ruddo.nextcloudalbumsync">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <application
+        android:label="Nextcloud Album Sync"
+        android:allowBackup="false"
+        android:hasCode="true">
+
+        <!-- android.app.NativeActivity loads libnextcloud_album_sync.so
+             (named by android.app.lib_name) and calls its exported
+             `android_main` (src/ui.rs). -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden|density|uiMode|screenLayout"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="nextcloud_album_sync" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

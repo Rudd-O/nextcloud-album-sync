@@ -1,6 +1,6 @@
 # Nextcloud Album Sync
 
-A self-contained application (Windows / Linux / macOS) that performs **one-way
+A self-contained application (Windows / Linux / macOS / Android) that performs **one-way
 incremental synchronization** of a [Nextcloud Memories](https://memories.gallery/)
 album — shared to you as a public hyperlink — from the remote server to a
 folder on your computer.
@@ -80,13 +80,14 @@ Additional guarantees:
 
 ## Downloading and running
 
-Prebuilt binaries for both platforms are attached to every
+Prebuilt binaries for all platforms are attached to every
 [Release](https://github.com/Rudd-O/nextcloud-album-sync/releases):
 
 * `nextcloud-album-sync-<version>-linux-x86_64` — Linux x64
 * `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
 * `nextcloud-album-sync-<version>-macos-arm64` — macOS, Apple Silicon (M-series)
 * `nextcloud-album-sync-<version>-macos-x86_64` — macOS, Intel
+* `nextcloud-album-sync-<version>-android-arm64.apk` — Android (arm64 phones)
 
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
@@ -136,107 +137,33 @@ and bypassing Apple's nagware — so the binaries ship unsigned and
 un-notarized, deliberately. There is no `.app` bundle and no icon; it is a
 plain executable.
 
+**Android (arm64):** download the `.apk` and sideload it — open it with
+your phone's file manager or via `adb install`; Android will ask you to
+allow installing outside the store (the usual "unknown sources"
+confirmation). The app is not on any store and is signed with a
+self-made key — fine for sideloading; an update signed with a different
+key would require reinstalling.
+
+Before the first sync, grant the app **"All files access"**:
+*Settings → Apps → Nextcloud Album Sync → Files and media → All files
+access*. Android requires this special permission for writing into shared
+folders, and the app cannot raise the grant dialog itself. Then type the
+full path of the target folder in the app (e.g.
+`/storage/emulated/0/Download/Album`) — there is no folder picker on
+Android yet.
+
+Two Android caveats: the sync runs while the app is in the foreground
+(Android may stop it in the background), and only the system CA store is
+trusted (user-installed certificates are not visible to the pure-Rust
+app).
+
 Either way the app opens a single window — the share-link and target-folder
 steps are described under *Using it* below.
 
-## Building
+## Building from source
 
-### Linux x64 (native)
-
-```sh
-cargo build --release
-# -> target/release/nextcloud-album-sync
-```
-
-Requires a C toolchain and OpenSSL development headers (for TLS):
-`openssl-devel` (Fedora) / `libssl-dev` (Debian/Ubuntu).
-
-### Windows x64 (cross-compiled from Linux)
-
-```sh
-./scripts/build-windows.sh            # or: cargo build --release --target x86_64-pc-windows-gnu
-# -> target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe
-```
-
-Prerequisites (one-time):
-
-```sh
-rustup target add x86_64-pc-windows-gnu
-# Fedora: sudo dnf install mingw64-gcc   (Debian: apt install mingw-w64)
-```
-
-The `.exe` is a self-contained native Windows binary (TLS via the Windows
-schannel API, OpenGL loaded at runtime — no additional runtime installs
-needed beyond a graphics driver).
-
-### Windows x64 (native build on Windows)
-
-You can also build the app *on* Windows without any Linux involvement.
-Unlike the Linux build, **no OpenSSL and no C compiler for TLS are needed**:
-TLS resolves to `native-tls → schannel` (pure-Rust bindings to the Windows
-API), and nothing in the dependency tree compiles C. You only need a linker
-for whichever Rust host target you use.
-
-**Option 1 — MSVC toolchain (the rustup default, recommended)**
-
-1. Install Rust: run `rustup-init.exe` from <https://rustup.rs>, or
-   `winget install Rustlang.Rustup`. The default host triple is
-   `x86_64-pc-windows-msvc`.
-2. Install the linker and Windows SDK — Visual Studio 2022 *Build Tools*
-   with the *Desktop development with C++* workload (brings MSVC v143 +
-   Windows SDK); a full Visual Studio Community install with the same
-   workload works too:
-
-   ```powershell
-   winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-   ```
-
-3. Open a **new** terminal (so PATH picks up rustup) and build:
-
-   ```powershell
-   cargo build --release
-   # -> target\release\nextcloud-album-sync.exe
-   cargo test   # optional
-   ```
-
-**Option 2 — GNU toolchain (no Visual Studio at all)**
-
-1. Install rustup as above, then switch to the GNU host triple:
-
-   ```powershell
-   rustup toolchain install stable-x86_64-pc-windows-gnu
-   rustup default stable-x86_64-pc-windows-gnu
-   ```
-
-2. Provide a mingw-w64 GCC and put its `bin` directory on `PATH`, e.g. via
-   MSYS2 (`pacman -S mingw-w64-x86_64-gcc`) or the winlibs MinGW-w64
-   distribution.
-3. Build:
-
-   ```powershell
-   cargo build --release
-   # -> target\x86_64-pc-windows-gnu\release\nextcloud-album-sync.exe
-   ```
-
-Notes:
-
-* Both options produce the same GUI-subsystem executable; OpenGL is loaded
-  at runtime, so no GPU SDK is required.
-* These native builds and the Linux cross-compiled binary (previous
-  section) are interchangeable.
-* `cargo test` on Windows runs the full suite, including the integration
-  tests against the local mock Nextcloud server.
-
-### Tests
-
-```sh
-cargo test
-```
-
-The test suite covers filename sanitization, share-link parsing, the
-incremental diff/plan logic, and full end-to-end sync runs (happy path,
-mismatches, download errors, fatal listing errors, timeouts, truncated
-transfers, cancellation, concurrency) against a mock Nextcloud server.
+Building from source — all platforms, including the Android APK — the test
+suite, and the code structure: see **[Developer.md](Developer.md)**.
 
 ## Using it
 
@@ -255,32 +182,6 @@ Notes:
   never re-downloaded.
 * The share link must stay valid (not expired / password-protected links are
   not supported).
-
-## Architecture
-
-```
-src/
-  main.rs            entry point; runs the window, handles close-during-sync
-  ui.rs              the single sync screen (egui)
-  lib.rs             library core (unit-testable without a display)
-  memories/
-    link.rs          share-link parsing
-    client.rs        Memories public album API client (list + stream)
-  sync/
-    cancel.rs        watch-channel cancellation (interrupts stalled downloads)
-    engine.rs        sync orchestration, temp-file guards, atomic saves
-    plan.rs          incremental diff (name+size) & deterministic name mapping
-    progress.rs      atomic progress state shared with the UI thread
-  sanitize.rs        FAT32/NTFS/ext4-safe file names
-  local.rs           local folder scanning
-tests/
-  integration.rs     end-to-end tests against a mock Memories server
-```
-
-The sync runs on a dedicated worker thread with its own tokio runtime; the UI
-thread only polls atomic progress state, so the window stays responsive.
-Downloads run 4-at-a-time; each enforces a 30 s no-data idle timeout and can
-be cancelled mid-stream.
 
 ## License
 

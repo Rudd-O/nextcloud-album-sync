@@ -1,6 +1,6 @@
 # Nextcloud album sync: specification
 
-This application is a single-window desktop cross-platform (Windows / Linux / macOS) application.
+This application is a single-window desktop cross-platform (Windows / Linux / macOS / Android) application.
 
 The goal of the application is to facilitate the one-way *incremental* synchronization
 of a Nextcloud Memories album (shared to the user as a hyperlink) from the remote server
@@ -13,7 +13,9 @@ macOS (Apple Silicon and Intel) when compiled for those architectures.  It shoul
 be possible to cross-compile the binary on Linux to target Windows so I can ship
 test binaries to my users.  The macOS binaries are built natively on macOS CI
 runners and ship unsigned and un-notarized (see README.md → Downloading and
-running).
+running).  The Android APK (arm64) is built with the NDK on Linux CI runners
+and ships signed with a self-made key for sideloading (see README.md →
+Downloading and running).
 
 ## Sync screen 
 
@@ -83,3 +85,23 @@ album to contain two different files with the same name.  In this case, the appl
 generate unique file names for the second, third, fourth (and so on) files that have the same name,
 such that if an album lists two `A.mp4` and `A.mp4`, the first file gets saved as `A.mp4` on disk,
 the second one gets saved as `A (1).mp4` on disk, and so on and so forth.
+
+## Android
+
+On Android the app runs as a sideloaded APK (arm64). Platform differences
+from the desktop behavior above:
+
+* The target folder is entered as a full text path instead of being picked
+  with a directory-selection dialog (no picker yet; a Storage Access
+  Framework port is future work).
+* The app declares `MANAGE_EXTERNAL_STORAGE` ("All files access") and the
+  user grants it in Settings before the first sync; once granted, files
+  are listed and written through plain file I/O as on desktop.
+* TLS trusts the Android system CA store; user-installed certificates are
+  not visible to the pure-Rust app (a self-signed-certs server needs the
+  desktop build, or a future custom-roots option).
+* The sync runs while the app is in the foreground; there is no background
+  service yet.
+* Everything else — the sync screen, the Synchronize-button gating, live
+  progress with rate and ETA, error logging, cancellation on close, safe
+  file names, conflict resolution — is as specified above.

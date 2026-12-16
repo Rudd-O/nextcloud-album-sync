@@ -1,7 +1,8 @@
-# Release: build the Linux (native), Windows (cross-compiled) and macOS
-# (native, Apple Silicon + Intel) binaries and publish them as assets of
-# a GitHub release — the artifacts users install (README.md → Downloading
-# and running). Triggered by a version tag push
+# Release: build the Linux (native), Windows (cross-compiled), macOS
+# (native, Apple Silicon + Intel) binaries and the Android (arm64) APK,
+# and publish them as assets of a GitHub release — the artifacts users
+# install (README.md → Downloading and running). Triggered by a version
+# tag push
 # (v<major>.<minor>.<micro>), or manually via workflow_dispatch with the
 # tag as an input: the workflow definition runs from the default branch
 # while the code is checked out from the tag, so even tags cut before this
@@ -187,4 +188,63 @@ jobs:
           gh release upload "$TAG" \
             "dist/nextcloud-album-sync-${version}-macos-arm64" \
             "dist/nextcloud-album-sync-${version}-macos-x86_64" \
+            --clobber
+
+  android:
+    name: Build and upload (Android)
+    # The `release` job must have created the GitHub release first; this
+    # job only builds the APK and uploads it.
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Resolve the release tag
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          # Tag push: the pushed tag; manual run: the 'tag' input.
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          # Same validation as the release job: version tag, valid ref.
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::'$tag' is not a version tag (v<major>.<minor>.<micro> expected)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: Build the APK
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          rustup target add aarch64-linux-android
+          # The runner image ships the Android SDK ($ANDROID_HOME: build-tools,
+          # platforms); install the NDK on demand if the image lacks it.
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME/build-tools" ]; then
+            echo "::error::Android SDK not found on the runner (ANDROID_HOME unset)"
+            exit 1
+          fi
+          if ! ls -d "$ANDROID_HOME"/ndk/* >/dev/null 2>&1; then
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKM" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+            "$SDKM" --sdk_root="$ANDROID_HOME" "ndk;27.2.12479018" >/dev/null
+          fi
+          ./scripts/build-android.sh
+
+      - name: Upload to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          gh release upload "$TAG" \
+            "dist/nextcloud-album-sync-${version}-android-arm64.apk" \
             --clobber
