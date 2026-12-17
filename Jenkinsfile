@@ -267,6 +267,16 @@ pipeline {
 									'''
 								}
 							}
+							post {
+								always {
+									// A failed e2e's screens and logs are the only
+									// evidence of why, and the agent's workspace is
+									// not reachable from outside the build.
+									archiveArtifacts artifacts: 'e2e-gtk/**',
+										allowEmptyArchive: true,
+										onlyIfSuccessful: false
+								}
+							}
 						}
 						stage('android') {
 							steps {

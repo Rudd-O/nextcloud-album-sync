@@ -50,9 +50,11 @@ exfil() {
         *:*)
             local host=${NCAS_E2E_EXFIL%%:*} dir=${NCAS_E2E_EXFIL#*:}
             ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-                mkdir -p "$dir" 2>/dev/null || return 0
+                mkdir -p "$dir" 2>/dev/null \
+                || { echo "exfil: ssh to $host failed" >&2; return 0; }
             scp -q -o BatchMode=yes -r "$ART" \
-                "$NCAS_E2E_EXFIL/failure-$(date +%s)" 2>/dev/null || true ;;
+                "$NCAS_E2E_EXFIL/failure-$(date +%s)" 2>/dev/null \
+                || echo "exfil: scp to $NCAS_E2E_EXFIL failed" >&2 ;;
         *)
             mkdir -p "$NCAS_E2E_EXFIL" \
                 && cp -a "$ART" "$NCAS_E2E_EXFIL/failure-$(date +%s)" || true ;;
@@ -142,6 +144,26 @@ xdotool mousemove 250 86 click 1
 sleep 1
 xdotool type --delay 45 "http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
 sleep 1
+# The typed link must be in the entry: an entry that never took the text
+# leaves Synchronize disabled, and the run then fails as an empty target
+# folder with no clue why.  Verify by pixel (the filled entry's text trims
+# wide; an empty one to a sliver) and retry once.
+url_width() { magick "$ART/.url.png" -crop 440x14+39+85 +repage -colorspace Gray \
+    -threshold 45% -trim -format '%w' info: 2>/dev/null || echo 0; }
+import -window root "$ART/.url.png"
+urlw=$(url_width)
+if [ "${urlw:-0}" -lt 100 ]; then
+    xdotool mousemove 250 86 click 1
+    sleep 0.5
+    xdotool type --delay 90 "http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
+    sleep 1
+    import -window root "$ART/.url.png"
+    urlw=$(url_width)
+fi
+[ "${urlw:-0}" -ge 100 ] || {
+    echo "the share link never landed in the entry (trim width ${urlw:-?}) —" \
+         "screen kept at $ART/.url.png" >&2
+    exit 1; }
 
 # Pick the target folder in the in-session chooser.  Synthetic typing into
 # the location entry drops characters under load, so verify the chooser
@@ -182,15 +204,17 @@ fi
 # --- run the sync; capture the idle, busy and finished states ---
 import -window root "$ART/00-idle.png"
 xdotool mousemove 81 186 click 1
-# Server truth before the captures: the first request in the mock's log
-# proves the click landed and the app listed.  A miss (coordinates off on
-# this agent's GTK metrics, a dialog still up) fails here with the context
-# dumped, instead of as an empty target folder three assertions later.
+# Server truth before the captures: the album listing in the mock's log
+# proves the click landed and the app listed.  Any GET would not do — the
+# reachability probe above writes its own line to the log before the app
+# exists.  A miss (coordinates off on this agent's GTK metrics, a dialog
+# still up) fails here with the context dumped, instead of as an empty
+# target folder three assertions later.
 for _ in $(seq 1 30); do
-    grep -q "GET" "$ART/mock.log" 2>/dev/null && break
+    grep -q "api/days?nopreload" "$ART/mock.log" 2>/dev/null && break
     sleep 1
 done
-grep -q "GET" "$ART/mock.log" 2>/dev/null || {
+grep -q "api/days?nopreload" "$ART/mock.log" 2>/dev/null || {
     echo "the sync never reached the server — the Synchronize click" >&2
     echo "landed nowhere or a dialog is still up; context:" >&2
     echo "== app.log:"; tail -20 "$ART/app.log" >&2 || true
