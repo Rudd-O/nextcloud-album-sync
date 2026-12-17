@@ -39,7 +39,7 @@ eframe = { version = "0.38.1", default-features = false, features = [
 winit = "0.30"
 rfd = "0.18.0"
 
-# The GTK4 front-end is the Linux edition (see SPEC.md → Linux
+# The GTK4 front-end is the Linux edition (see docs/SPEC.md → Linux
 # expectations). Built against the system GTK4 (pkg-config), so Linux builds
 # need the GTK4 dev packages; Windows/macOS builds never see it.
 [target.'cfg(target_os = "linux")'.dependencies]

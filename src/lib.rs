@@ -4,7 +4,7 @@
 //! `sync`) are UI-free and unit/integration-testable without a display. The
 //! front-ends are target-gated: `ui` (egui) serves Windows and macOS,
 //! `ui_gtk` (GTK4) is the Linux edition. The Android app is a separate
-//! pure-Kotlin project under `android/` (see Developer.md).
+//! pure-Kotlin project under `android/` (see docs/Developer.md).
 
 pub mod local;
 pub mod memories;

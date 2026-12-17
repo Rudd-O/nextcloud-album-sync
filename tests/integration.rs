@@ -650,7 +650,7 @@ async fn cancel_interrupts_downloads_and_cleans_up() {
 
 #[tokio::test]
 async fn repeated_server_names_get_parenthesized_suffixes() {
-    // SPEC.md: an album listing two `A.mp4` must save them as `A.mp4` and
+    // docs/SPEC.md: an album listing two `A.mp4` must save them as `A.mp4` and
     // `A (1).mp4` — and a re-run must recognize both (incremental stability).
     let days = r#"[{"dayid":1,"count":2}]"#;
     let photos = r#"[

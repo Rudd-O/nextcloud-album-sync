@@ -11,6 +11,10 @@ button, the desktop editions and the shared "inputs stay on screen,
 greyed out" rule.  Both e2e scripts assert the greyed-out inputs in
 their busy captures.
 
+SPEC.md, Developer.md and Android.md moved to `docs/`; references updated
+across the repo, and the moved documents state that their paths are
+relative to the repository root.
+
 ## 0.3.0 — 2026-12-17
 
 The release pipeline moved from GitHub Actions to the Jenkins multibranch

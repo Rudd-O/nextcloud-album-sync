@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn repeated_server_names_get_parenthesized_suffixes() {
-        // The exact example from SPEC.md: an album listing two `A.mp4`.
+        // The exact example from docs/SPEC.md: an album listing two `A.mp4`.
         let remote = vec![rf(1, "A.mp4", 10), rf(2, "A.mp4", 20), rf(3, "A.mp4", 30)];
         let plan = plan_sync(&remote, &local(&[]));
         let names: Vec<&str> = plan

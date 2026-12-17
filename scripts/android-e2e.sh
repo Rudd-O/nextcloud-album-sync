@@ -10,7 +10,7 @@
 #        (default artifacts dir /tmp/ncas-android-e2e; E2E_PORT overrides the
 #        mock port, default 67 — see the comment at its definition)
 #
-# The VM must have a running Waydroid session (Android.md -> Starting and
+# The VM must have a running Waydroid session (docs/Android.md -> Starting and
 # stopping the Android session) and the app's target folder must have been
 # granted once by hand: the persistable grant survives reinstalls, but the
 # script does not drive the system folder picker.  There is no network
@@ -32,7 +32,7 @@ VM=${NCAS_ANDROID_E2E_VM:-}
 # Unprivileged port on purpose: ports below 1024 cannot be bound without
 # root, and the waydroid firewall only lets container traffic through on
 # 53/67 (53 is the VM's DNS proxy, 67 privileged) — so the e2e needs the
-# one-line firewall rule for its port (Android.md -> Networking).
+# one-line firewall rule for its port (docs/Android.md -> Networking).
 # E2E_PORT overrides.
 PORT=${E2E_PORT:-8899}
 PKG=com.ruddo.nextcloudalbumsync
@@ -73,7 +73,7 @@ cleanup() {
 
 # --- preflight: session, wlroots window ---
 bs 'waydroid status' | grep -q RUNNING || {
-    echo "no Waydroid session on $VM — start one first (Android.md)" >&2; exit 1; }
+    echo "no Waydroid session on $VM — start one first (docs/Android.md)" >&2; exit 1; }
 W=$(bs 'DISPLAY=:0 xwininfo -root -tree 2>/dev/null' \
     | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "wlroots.*/\1/p' | head -1)
 [ -n "$W" ] || { echo "no wlroots window on $VM" >&2; exit 1; }
@@ -92,7 +92,7 @@ HOST=${NCAS_ANDROID_E2E_HOST:-$BRIDGE}
 URL="http://$HOST:$PORT/apps/memories/a/e2e-token"
 
 # Ensure the firewall rule for the mock's port: waydroid-firewall drops
-# container traffic to VM-local services outside 53/67 (Android.md ->
+# container traffic to VM-local services outside 53/67 (docs/Android.md ->
 # Networking).  Adding it needs passwordless sudo on the VM; without sudo
 # the rule is assumed to be in place by hand and the oracle below catches a
 # missing one.  Ephemeral: gone after a reboot or a service restart.
@@ -139,7 +139,7 @@ sleep 0.5
 
 # Tapping the field opens the soft keyboard over the lower screen.  One tap
 # on the guest's back key hides it again (synthetic back taps do reach
-# Android — Android.md); with the app in foreground and no keyboard open the
+# Android — docs/Android.md); with the app in foreground and no keyboard open the
 # same tap would finish the activity, so both steps are verified by pixel:
 # the keyboard's key row is mid-grey (~60), the app background near-black
 # (~20).
@@ -164,7 +164,7 @@ read -r r g b <<< "$(magick "$ART/01-typed.png" -crop 120x20+200+336 +repage \
 if [ "$r" -lt 140 ] || [ "$b" -lt 200 ]; then
     echo "Synchronize still disabled after typing (button patch rgb $r $g $b):" \
          "share link not accepted, or the target folder grant is missing —" \
-         "grant it once by hand (Android.md) and re-run" >&2
+         "grant it once by hand (docs/Android.md) and re-run" >&2
     exit 1
 fi
 
@@ -172,7 +172,7 @@ fi
 # exercises the download path instead of an incremental no-op.  The SAF tree
 # physically lives in the container's media tree under ~/.local/share/waydroid
 # on the VM, owned by Android uids — needs passwordless sudo there; without
-# it the run stays a no-op and the oracle below reports that (Android.md).
+# it the run stays a no-op and the oracle below reports that (docs/Android.md).
 bs 'sudo find ~/.local/share/waydroid/data/media -type f \( -name sunset.jpg -o -name beach.jpg -o -name notes.txt \) -delete 2>/dev/null' \
     || true
 
@@ -211,7 +211,7 @@ case "$mocklog" in
         printf '%s\n' "$mocklog" >&2
         echo "if the screen hung on listing, the VM firewall drops container" >&2
         echo "traffic — the script adds the rule when sudo allows, else add it" >&2
-        echo "by hand (Android.md -> Networking)" >&2
+        echo "by hand (docs/Android.md -> Networking)" >&2
         exit 1 ;;
 esac
 case "$mocklog" in

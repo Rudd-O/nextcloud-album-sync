@@ -1,8 +1,10 @@
 # Developer documentation
 
+Paths in this document are relative to the repository root.
+
 Building, testing and packaging this app — for developers and maintainers.
 User-facing documentation lives in `README.md`; the application specification
-lives in `SPEC.md`; repository lore and procedures live in `AGENTS.md`.
+lives in `docs/SPEC.md`; repository lore and procedures live in `AGENTS.md`.
 
 ## Building from source
 
@@ -306,11 +308,46 @@ hit so far:
   (`/api/days` → `/api/days/<ids>` → `/api/stream/<fileid>`, downloads
   throttled so progress is visible) makes a complete sync runnable; the
   share link may use plain `http://` against it.
-  `scripts/gtk-e2e.sh [dir]` automates exactly this flow: nested X
-  session (Xephyr when there is a desktop to nest into, else Xvfb), the
-  mock server, an xdotool-driven run (type link → pick folder →
-  synchronize), screenshots in the artifacts dir and assertions on the
-  downloaded files and the app log; it exits non-zero on any failure.
+  `scripts/gtk-e2e.sh` automates the whole flow — see *Automated
+  headless run* below.
+
+### Automated headless run: `scripts/gtk-e2e.sh`
+
+`scripts/gtk-e2e.sh [artifacts-dir]` automates the flow above end to end
+and exits non-zero when any step or assertion fails.  Build first
+(`cargo build --release`).  It runs:
+
+* a nested X session: Xephyr into the running desktop's `DISPLAY` when
+  there is one to nest into, Xvfb otherwise;
+* `scripts/mock-memories.py` on a local port (the share link may use
+  plain `http://` against it);
+* the app off every session bus (empty `XDG_RUNTIME_DIR`, no
+  `DBUS_SESSION_BUS_ADDRESS`, so the folder dialog stays in-session);
+* an xdotool-driven run: type the link, pick the target folder in the
+  in-session chooser, tap Synchronize;
+* the `00-idle`, `01-busy` and `02-finished` captures plus assertions on
+  the downloaded files, the app log and the captures.
+
+Xephyr-specific traps and conventions:
+
+* It nests into an existing X server, so a bare console falls back to
+  Xvfb automatically.
+* Xephyr runs without a window manager, so the app window lands at the
+  screen origin deterministically; the click coordinates assume the
+  default 520x400 window — re-measure them from a capture when the layout
+  changes.
+* The capture assertions are pixel comparisons (`magick compare -metric
+  AE` on crops).  `magick compare` exits non-zero when the images
+  *differ*: under the script's `set -euo pipefail` an unguarded compare
+  kills the run silently — empty log, captures up to the assertion,
+  nothing after.  Guard it with `|| true`.
+* A widget the script clicked keeps keyboard focus in later captures and
+  the theme draws a focus ring on it: compare a state change across
+  captures that cannot differ in focus (busy vs finished), never idle vs
+  finished for a clicked widget.
+* Exit codes are not the evidence — read the idle/busy/finished captures.
+  And read the script's own status without a pipe (`script > log 2>&1;
+  echo $?`): `script | tail` reports the tail's status, not the script's.
 
 ## Android app
 
@@ -325,8 +362,9 @@ clipboard).
 ## On-device testing
 
 End-to-end verification of the Android app happens on a remote Waydroid
-VM; `Android.md` carries the procedure, the screen-capture and synthetic
-input recipes and the pitfalls. The headline pitfall: `waydroid app
+VM; `docs/Android.md` carries the procedure, the screen-capture and synthetic
+input recipes and the pitfalls, and `scripts/android-e2e.sh` automates
+the run (docs/Android.md → *android-e2e.sh*). The headline pitfall: `waydroid app
 launch` and `waydroid app intent` write an immersive `policy_control`
 setting that hides the system UI (status bar, and with the
 multi-window property the nav bar) until `waydroid show-full-ui` resets
@@ -366,6 +404,10 @@ scripts/
   build-windows.sh   Windows x64 cross-build from Linux
   build-android.sh   Android APK build (Gradle + zipalign + apksigner)
   setup-android.sh   one-time SDK install into .android-sdk/
+docs/
+  SPEC.md            the application specification
+  Developer.md       this document
+  Android.md         on-device testing on the Waydroid VM
 ```
 
 The `ui` module (egui front end) lives in the library crate — a leftover of

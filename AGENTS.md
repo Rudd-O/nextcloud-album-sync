@@ -21,19 +21,21 @@ folder is a Storage Access Framework tree picked through the system
 picker, so it requests no storage permissions at all. Desktop TLS via
 `native-tls` (schannel on Windows, OpenSSL on Linux), so a Windows build
 needs only a linker, no OpenSSL; the Android app uses OkHttp against the
-system CA store (see `Developer.md`).
+system CA store (see `docs/Developer.md`).
 
 ## Document map
 
-- `SPEC.md` — the full application specification, self-contained.
+- `docs/SPEC.md` — the full application specification, self-contained.
 - `README.md` — the user-facing documentation (downloading and running
   the prebuilt binaries, usage).
-- `Developer.md` — developer documentation: building from source (all
-  platforms, including the Android APK), tests, code structure.
-- `Android.md` — remote on-device testing of the Android app on the Waydroid
-  VM `android-app-tester`: bombshell/qrexec semantics, screen capture and
-  synthetic input, APK transfer, install and launch, plus a condensed
-  reference of the Waydroid template setup.
+- `docs/Developer.md` — developer documentation: building from source
+  (all platforms, including the Android APK), tests, headless GUI
+  testing of the desktop editions, code structure.
+- `docs/Android.md` — remote on-device testing of the Android app on the
+  Waydroid VM `android-app-tester`: bombshell/qrexec semantics, screen
+  capture and synthetic input, APK transfer, install and launch, the
+  `scripts/android-e2e.sh` run, plus a condensed reference of the
+  Waydroid template setup.
 - `CHANGES.md` — the change log (procedure below).
 - `Jenkinsfile` — the Jenkins release pipeline (the CasC multibranch job
   triggers it; procedure below); GitHub keeps only the test workflows.
@@ -67,9 +69,9 @@ system CA store (see `Developer.md`).
 - `scripts/setup-android.sh`, `scripts/build-android.sh` — the Android
   SDK setup and the APK build (Gradle + zipalign + apksigner);
   `scripts/gtk-e2e.sh` — the headless GTK end-to-end run; see
-  `Developer.md`.  `scripts/android-e2e.sh` — the end-to-end run on the
-  Waydroid VM; `scripts/mock-memories.py` — the mock Memories server both
-  e2e scripts run or push; see `Android.md`.
+  `docs/Developer.md`.  `scripts/android-e2e.sh` — the end-to-end run on
+  the Waydroid VM; `scripts/mock-memories.py` — the mock Memories server
+  both e2e scripts run or push; see `docs/Android.md`.
 
 ## Standards
 
@@ -96,7 +98,7 @@ All code changes must update the specification to encompass the
 newly-implemented changes. If the specification is what has been
 updated then the code should implement the specification.
 
-The specification lives in `SPEC.md`.
+The specification lives in `docs/SPEC.md`.
 
 ### User documentation maintenance
 
@@ -119,7 +121,7 @@ Generally you will be using the following loop:
    Android app: `cd android && ./gradlew testDebugUnitTest
    assembleDebug` (needs a JDK 17+; `./scripts/build-android.sh` builds
    the signed release APK).
-4. Check specification `SPEC.md` for correctness and update.
+4. Check specification `docs/SPEC.md` for correctness and update.
 5. Check user documentation for correctness and update.
 6. Check no production credentials or private data is about to be
    checked in. (Obviously fixtures and test credentials are fine.)
@@ -128,59 +130,24 @@ Generally you will be using the following loop:
 8. Add a `CHANGES.md` entry under `## Unreleased` (see below).
 9. Commit when the work you've been tackling is done.
 
-### Testing the Android app on a device
+### Testing the front ends
 
-End-to-end verification of the Android app happens on the remote Waydroid VM,
-not on a local emulator. Follow `Android.md`: transfer the APK with
-`bombshell-client`, install and launch it with the `waydroid` CLI (both
-silent on success), observe with X11 screen captures of the wlroots window,
-and drive it with synthetic taps and typed text. The JVM unit tests
-(`cd android && ./gradlew testDebugUnitTest`) remain the pre-commit gate;
-on-device runs are for behaviour the unit tests cannot cover (SAF picker,
-Compose rendering, real network stacks). Note the pitfall recorded in
-`Android.md`: `waydroid app launch` hides the system UI (immersive
-`policy_control` setting) — chrome-faithful runs launch via UI taps and
-reset with `waydroid show-full-ui`.
-
-### Testing the GTK edition headlessly
-
-`scripts/gtk-e2e.sh [artifacts-dir]` drives the Linux edition end to end
-on a virtual display: a nested X session (Xephyr into the running
-desktop's `DISPLAY` when there is one to nest into, Xvfb otherwise), the
-mock Memories server, xdotool input, and screenshots plus assertions in
-the artifacts dir.  Build first (`cargo build --release`); the script
-exits non-zero on any failed step or assertion.  The manual recipe and
-the D-Bus/portal traps are in Developer.md → *Manual GUI testing of the
-desktop editions*.
-
-Xephyr-specific lore:
-
-* It nests into an existing X server, so it needs a desktop session to
-  nest into (`DISPLAY` set); on a bare console the script falls back to
-  Xvfb.
-* Xephyr runs without a window manager, so the app window lands at the
-  screen origin deterministically; the script's click coordinates assume
-  the default 520x400 window — re-measure them from a capture when the
-  layout changes.
-* The assertions are pixel comparisons (`magick compare -metric AE` on
-  crops of the captures).  `magick compare` exits non-zero when the
-  images *differ*: under the script's `set -euo pipefail` an unguarded
-  compare kills the run silently — empty log, captures up to the
-  assertion, nothing after.  Guard it with `|| true`.
-* A widget the script clicked keeps keyboard focus in later captures and
-  Adwaita draws a focus ring on it: compare a state change across
-  captures that cannot differ in focus (busy vs finished), never idle vs
-  finished for a clicked widget.
-* Exit codes are not the evidence — read the idle/busy/finished captures.
-  And read the script's own status without a pipe (`script > log 2>&1;
-  echo $?`): `script | tail` reports the tail's status, not the script's.
+End-to-end runs are headless: the GTK edition through
+`scripts/gtk-e2e.sh`, the Android app on the remote Waydroid VM
+`android-app-tester` through `scripts/android-e2e.sh`.  The full
+procedure and the traps hit so far live in the dev docs:
+`docs/Developer.md` → *Manual GUI testing of the desktop editions
+(headless)* (incl. *Automated headless run*) and `docs/Android.md`.
+The JVM unit tests (`cd android && ./gradlew testDebugUnitTest`) remain
+the Android pre-commit gate; on-device runs cover what they cannot (SAF
+picker, Compose rendering, real network stacks).
 
 ### Releasing
 
 1. Follow all steps listed in *Making changes safely*.
 2. Check feature parity across the app's editions — the desktop binaries
    (Windows / Linux / macOS) and the Android APK: walk the shared
-   `SPEC.md` sections (*Sync screen*, *Synchronization*) against every
+   `docs/SPEC.md` sections (*Sync screen*, *Synchronization*) against every
    edition; every difference must be intentional and documented in the
    platform sections (*Desktop expectations*, *Android expectations*).
 3. Bump the version in `Cargo.toml` (`[package] version`) — the single
@@ -225,6 +192,6 @@ recorded under `## Unreleased`; at release, that section is renamed to
 
 Verify with visible evidence before calling anything done: command
 output and test counts, not "should work".  For front-end changes, drive
-the app headlessly and look at the screenshots (Developer.md → *Manual GUI
+the app headlessly and look at the screenshots (docs/Developer.md → *Manual GUI
 testing of the desktop editions*); compiling and unit tests are not visible
 evidence for UI behaviour.

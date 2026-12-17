@@ -1,9 +1,9 @@
 //! Nextcloud Album Sync — desktop entry point.
 //!
-//! Linux runs the GTK4 front-end (native look, see SPEC.md → Linux
+//! Linux runs the GTK4 front-end (native look, see docs/SPEC.md → Linux
 //! expectations); Windows and macOS run the egui front-end. The app itself
 //! lives in the library (`ui_gtk` / `ui`); the Android app is a separate
-//! pure-Kotlin Gradle project under `android/` (see Developer.md).
+//! pure-Kotlin Gradle project under `android/` (see docs/Developer.md).
 
 // Hide the console window on Windows (GUI app, no console needed).
 #![cfg_attr(windows, windows_subsystem = "windows")]

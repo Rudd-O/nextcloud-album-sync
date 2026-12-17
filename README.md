@@ -41,7 +41,7 @@ Prebuilt binaries are attached to every
 
 macOS has no prebuilt binaries: the CI macOS runners are in short supply and
 a release cannot wait on them. Build it on your own Mac instead — see
-*Building from source* below and [Developer.md](Developer.md).
+*Building from source* below and [Developer.md](docs/Developer.md).
 
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
@@ -70,7 +70,7 @@ after Ubuntu 24.04 should work.  It runs under both X11 and Wayland.
 
 There is no prebuilt macOS binary: the CI macOS runners are in short supply
 and a release must not gate on them. Build it on your Mac instead (see
-*Building from source* below and [Developer.md](Developer.md)):
+*Building from source* below and [Developer.md](docs/Developer.md)):
 
 ```sh
 cargo build --release
@@ -132,7 +132,7 @@ Two Android caveats:
 ### Building from source
 
 Building from source — all platforms, including the Android APK — the test
-suite, and the code structure: see **[Developer.md](Developer.md)**.
+suite, and the code structure: see **[Developer.md](docs/Developer.md)**.
 
 ## Using the application
 

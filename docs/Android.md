@@ -1,5 +1,7 @@
 # Android.md — remote Android testing on the Waydroid VM
 
+Paths in this document are relative to the repository root.
+
 How to run, watch and drive the Android (Waydroid) side on the Qubes VM
 `android-app-tester` from a development machine, so the Android app in this
 repository can be tested end to end. Every procedure below was verified on
@@ -206,6 +208,9 @@ Synchronize is tapped; the typed, busy and finished screens land in
 `/tmp/ncas-android-e2e` and the run fails loudly when a step does not
 land (pixel probes on the button, the mock log proves the download — a
 hung listing also looks "settled", so settling alone proves nothing).
+The busy capture is also probed for the disabled inputs — the share-link
+field's text brightness and the folder button's pill colour — and the
+finished one for their re-enabling.
 The VM needs a running Waydroid session, the target folder granted once by
 hand (the persistable grant survives reinstalls; the script does not drive
 the system picker) and one firewall rule for the mock's port — container

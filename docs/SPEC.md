@@ -1,5 +1,7 @@
 # Nextcloud album sync: specification
 
+Paths in this document are relative to the repository root.
+
 This application is a single-window cross-platform application: on Windows
 and macOS a Rust + egui binary, on Linux a Rust + GTK4 (`gtk4-rs`) binary
 with native widgets and theming; on Android a native Kotlin + Jetpack
@@ -227,4 +229,4 @@ but file listing and info gathering requests should be fatal (and logged as per 
 * TLS trusts the system CA store (OkHttp defaults); user-installed
   certificates are not trusted by apps on Android by default.
 * The Kotlin port keeps the shared behavior above and is covered by JVM
-  unit tests (see Developer.md).
+  unit tests (see docs/Developer.md).
