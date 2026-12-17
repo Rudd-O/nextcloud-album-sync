@@ -83,6 +83,13 @@ without any Gatekeeper dance.
 
 ### Android
 
+The quickest way is to use [Obtainium](https://obtainium.imranr.dev/) —
+point Obtainium to this repository's URL, then add the repository.
+You should be able to install it in the next step, and later get
+updates automatically.
+
+#### Manual installation
+
 Download the `.apk` (it is universal — it runs on any phone architecture)
 and sideload it — open it with your phone's file manager or via
 `adb install`;
@@ -91,6 +98,24 @@ Android will ask you to allow installing outside the store (the usual
 "unknown sources" confirmation). The app is not on any store and is signed
 with a self-made key — fine for sideloading; an update signed with a
 different key would require reinstalling.
+
+#### Verification info
+
+- Package name: `com.ruddo.nextcloudalbumsync`
+- SHA-256 hash of the signing certificate:
+  `02:CC:1B:C3:11:09:A2:84:6B:C8:E4:0A:59:DC:3E:7A:1A:12:BE:8A:63:A5:EF:43:A9:BA:9C:DC:E8:FF:19:52`
+
+Verify a downloaded APK against that hash with `apksigner` (Android
+build-tools):
+
+```sh
+apksigner verify --print-certs nextcloud-album-sync-0.3.0-android.apk
+```
+
+Its `SHA-256 digest` line must match the hash above (apksigner prints it
+as one lowercase hex string; `keytool -list -v` prints the colon-separated
+form shown here). An APK signed with any other key is not ours and cannot
+update our installs.
 
 The Android app needs no permissions beyond network access: the target
 folder is picked with the system folder picker and remembered for the
