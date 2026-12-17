@@ -12,24 +12,29 @@ the end of this document.
 
 ## Topology
 
-- `android-app-tester` is a Qubes AppVM (Debian 13) based on the community
-  waydroid template. It is reached from the development machine only through
-  `bombshell-client` (qrexec service `qubes.VMShell`). The development machine
-  is **not** dom0.
-- Inside the VM: Waydroid 1.6.3 running rootless (session user `user`,
+- `android-app-tester` is a Qubes AppVM (Fedora 44) reached from the
+  development machine only through `bombshell-client` (qrexec service
+  `qubes.VMShell`). The development machine is **not** dom0.
+- Inside the VM: Waydroid running rootless (session user `user`,
   uid 1000), an LXC container on the bridge `waydroid0`
-  (192.168.240.0/24; the container holds 192.168.240.112), Android 13 with the
-  MAINLINE vendor image.
-- Display chain: Xorg `:0` (Qubes GUI agent) → nested `sway` (wlroots with the
-  X11 backend, one X window titled `wlroots - X11-1`) →
-  `WAYLAND_DISPLAY=wayland-1` → the Waydroid surface. The window is currently
-  1024x768 and the Android surface fills it 1:1, so window coordinates and
-  Android logical pixels coincide.
-- `user` has **no passwordless sudo** on the VM, and the VM has **no netvm**:
-  no internet inside the VM nor inside the container.
-- Present in the VM: `sway`, `swaymsg`, `xdotool`, `xwininfo`, `xprop`,
-  ImageMagick (`import`, `convert`), `python3`, `base64`, `waydroid`.
-  Absent: `adb`, `grim`, `ydotool`, `wtype`.
+  (192.168.240.0/24), Android 13 with the MAINLINE vendor image. The
+  container's `eth0` comes up **without an address** (the in-guest DHCP
+  client never runs): give it `192.168.240.2/24` by hand or the e2e does
+  it — nothing reaches the VM until it has one.
+- Display chain: Xorg `:0` (Qubes GUI agent) → `weston` (its X11 backend,
+  one X window titled `Weston Compositor - screen0`) →
+  `WAYLAND_DISPLAY=wayland-1` → the Waydroid surface. The window is
+  `--width`+32 px tall: a weston header bar on top and the Android
+  surface below it (`weston --width=1024 --height=800` gives a
+  1024x768 guest). The guest display follows the surface; the density
+  the pixel oracles were measured at is 180.
+- `user` has **passwordless sudo** on the VM (`sudo -n waydroid shell`,
+  `sudo -n nft …`), and the VM has **no netvm**: no internet inside the
+  VM nor inside the container.
+- Present in the VM: `weston`, `xdotool`, `xwininfo`, `nft`,
+  ImageMagick (`import`, `magick`), `python3`, `base64`, `waydroid`.
+  Absent: `adb`, `grim`, `waydroid-install-apk` (use `waydroid app
+  install`).
 
 ## bombshell-client semantics
 
@@ -52,113 +57,91 @@ the end of this document.
 
 ## Starting and stopping the Android session
 
-- `/opt/bin/sway-waydroid.sh` (app-menu entry `Waydroid-Sway`) starts `sway`
-  and `waydroid first-launch`, then waits while the X window
-  `wlroots - X11-1` exists. When that window closes the script stops the
-  waydroid session and kills its process tree. **Closing the wlroots window
-  tears everything down** — do not close it while testing.
-- Start it from here with
-  `bombshell-client android-app-tester /opt/bin/sway-waydroid.sh`; the command
-  lives for the whole session, so run it in the background.
-- If nothing is displayed, debug output (forum troubleshooting #1):
+Two processes, in this order — the compositor first, because waydroid
+renders into it:
 
-      bombshell-client android-app-tester sh -c \
-        'sed "s|&>/dev/null||g" /opt/bin/sway-waydroid.sh | source /dev/stdin'
+1. `weston --socket=wayland-1 --width=1024 --height=800` (detached; it
+   lives for the whole session). The 32 px weston header sits inside the
+   X window above the guest surface.
+2. `WAYLAND_DISPLAY=wayland-1 waydroid`, detached: on this image the bare
+   command is the one that attaches the surface — `show-full-ui` left the
+   window empty (2026-12-17). It also owns the session lifecycle: killing
+   it stops the session.
+
+`waydroid status` flips to RUNNING before the framework services are up;
+wait for `getprop sys.boot_completed` = 1 before driving anything.
+
+Traps observed on this VM (2026-12-17):
+
+- **weston's X11 output freezes** when its surface client dies and a new
+  one attaches: the window keeps showing an old frame however much the
+  guest changes. Recovery is a pair restart — `waydroid session stop`,
+  kill weston, start both again — not a restart of the client alone.
+- **The display dims or dozes between runs** and a wake key alone does not
+  lift a dimmed one; headless auto-brightness reads the (absent) light
+  sensor as 0. Pin it: `screen_brightness_auto 0`, `screen_brightness
+  255`, `screen_off_timeout 1800000`, then wake (`keyevent 224`, a tap,
+  `keyevent 82`) and verify by pixel.
+- The container's `eth0` has no address until one is added (see above);
+  without it the app's connections fail with no packet on `waydroid0`.
+- `uiautomator dump` exits 0 and writes nothing: the accessibility dump
+  is dead on this image, so state oracles are pixels and the mock's log.
 
 ## Seeing the screen
 
-1. Find the window id (it changes every boot). On this sway build
-   `xdotool search --name wlroots` returns nothing — the wlroots X11 backend
-   does not publish the name where xdotool matches it — so parse xwininfo:
+1. Find the window id (it changes every boot):
 
        W=$(DISPLAY=:0 xwininfo -root -tree 2>/dev/null \
-             | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "wlroots.*/\1/p' | head -1)
+             | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "Weston Compositor.*/\1/p' | head -1)
 2. Capture: `DISPLAY=:0 import -window <id> /tmp/shot.png`.
 3. Fetch: `bombshell-client android-app-tester base64 -w0 /tmp/shot.png |
    base64 -d > shot.png`, or use the one-liner above.
 
-The capture is the window size (1024x768 at the time of writing) and equals
-the Android screen one-to-one; tap coordinates below are in those pixels.
+The capture is the X window (header bar + guest surface): cut the surface
+out with `magick shot.png -crop 1024x768+0+32 +repage guest.png` — the
+guest starts 32 px down. The base64 relay over qrexec **truncates long
+transfers mid-stream** (seen at 24 KiB and 48 KiB of payload): fetch in
+verified slices (`dd bs=1 skip=… count=…` over the base64, each slice its
+own invocation, lengths compared) the way `scripts/android-e2e.sh` does,
+or keep payloads small (crop or JPEG on the VM first).
 
 ## Manipulating the screen
 
-- **Tap** (verified):
+Input goes through the guest's own input service — the compositor and the
+host keymap are not in the path:
 
-      DISPLAY=:0 xdotool mousemove --window <id> X Y click 1
-
-- **Swipe / drag** (same XTEST pointer path as tap; not separately verified on
-  2026-12-16 — a drag that starts on the on-screen keyboard is
-  indistinguishable from key presses; verify on first use):
-
-      DISPLAY=:0 xdotool mousemove --window <id> X1 Y1
-      DISPLAY=:0 xdotool mousedown 1
-      DISPLAY=:0 xdotool mousemove --window <id> X2 Y2
-      DISPLAY=:0 xdotool mouseup 1
-
-- **Keyboard** (verified): first fix the keymap, then focus, then type.
-
-      DISPLAY=:0 setxkbmap us
-      DISPLAY=:0 xdotool windowfocus <id>
-      DISPLAY=:0 xdotool type 'some text'
-
-  The VM's X keymap ships as `us` + `colemak`. `xdotool type` translates
-  keysyms to keycodes through the X keymap, while sway/wlroots decodes the
-  resulting keycodes as QWERTY; with the colemak variant left in place the
-  word `hello` arrived as `hkkuu;`. `setxkbmap us` removes the mismatch.
-  `windowfocus` is required because keyboard events go to the X window that
-  holds input focus, and tapping the window does not set it.
-- **Special keys**: `Escape` and `Home` arrive as text-editing keys, not as
-  Android back/home. The guest's nav strip shows a single centered back
-  triangle (≈ (512,741) in the 1024x768 layout) — no home/recents glyphs.
-  Synthetic clicks on it do reach Android (2026-12-17: with the soft
-  keyboard open one click hides it; with the app in foreground and no
-  keyboard open the same click finishes the activity to the launcher).
-  An earlier note here claimed they never reach Android — wrong: the
-  relaunch-state test had the soft keyboard open, so its back tap only
-  dismissed the keyboard and the activity survived. Edge swipes for
-  gesture-nav back still do not reach Android. Verify back behaviour from
-  the code (no `BackHandler`: the default activity finish applies) or on a
-  real device.
+- **Tap**: `sudo -n waydroid shell input tap X Y` — window pixels, the
+  space the e2e's coordinates were measured in (the guest display is
+  1024x768 at density 180, so window px and tap px coincide once the
+  32 px header is cut off captures).
+- **Type**: tap the field first (focus), then
+  `sudo -n waydroid shell input text '<text>'`; the soft keyboard opens
+  and the text lands in the focused field — no host keymap, no IME dance.
+  `input keyevent 4` hides the keyboard again; `123` + repeated `67`
+  clears a field from the end.
+- **Special keys**: `input keyevent <code>` (4 = back, 224 = wake,
+  82 = menu). Edge gestures do not reach Android.
+- `waydroid shell` passes its arguments through waydroid's own argparse:
+  a guest command whose first flags start with a dash (`logcat -d`,
+  `ls -la`, `ping -c`) is swallowed with "unrecognized arguments". Wrap
+  such commands in a script pushed to the VM and run
+  `sudo -n waydroid shell sh /tmp/x.sh`.
 - **`waydroid app launch` and `waydroid app intent` hide the system UI
-  by design**: both write the Android secure setting `policy_control` —
-  `immersive.status=*` (status bar gone) or `immersive.full=*` (status
-  and nav gone) when `persist.waydroid.multi_windows` is true —
-  globally and persistently until reset
-  (`/usr/lib/waydroid/tools/actions/app_manager.py`). The
-  multi-window property also exposes each activity as its own Wayland
-  surface (`app_id waydroid.<package>`), which sway's tiling layout
-  arranges side by side; `swaymsg for_window "[app_id=\"^waydroid.\"]
-  fullscreen enable"` (plus the same command without `for_window` for
-  existing surfaces, `SWAYSOCK` from `/run/user/1000/sway-ipc*.sock`)
-  stacks them fullscreen instead. A clean boot carries no policy, so
-  the chrome is alive until the first CLI launch: manual opens keep it,
-  CLI opens kill it, and taps on the "missing" nav buttons did nothing
-  because the buttons were gone.
-- **Reset without reboot**: `waydroid show-full-ui` writes
-  `policy_control=null*` and expands/collapses the status bar; the
-  three-button nav and the shade return (verified on 2026-12-16). For
-  chrome-faithful runs launch apps by tapping the UI, never via the
-  CLI; CLI launches stay fine for sync-function tests where the bars do
-  not matter. Verified end to end: `show-full-ui`, tap the app icon in
-  the drawer — chrome present with our app foregrounded — then the
-  real back button exits to the launcher with chrome still present. `waydroid app list` enumerates LAUNCHER-category apps
-  only, so a missing launcher entry there proves nothing. Leave an app
-  with `waydroid app launch <package>`; reset the guest with
-  `waydroid session stop` and `start`.
-- Android-side input layout, if a different physical layout is ever needed:
-  Settings → Languages & input → Physical keyboard → `wayland_keyboard`, add
-  layouts, switch with Ctrl+Space (forum tip).
+  by design** (they write the `policy_control` secure setting); a clean
+  boot carries no policy. `waydroid show-full-ui` resets it — but on this
+  image it leaves the window empty instead of attaching the surface, so
+  the e2e launches apps with `waydroid app launch` and resets chrome by
+  restarting the session pair.
 
-## waydroid CLI without root
+## waydroid CLI and root
 
 Works as `user`: `waydroid status`, `waydroid app list`, `app install`,
 `app remove`, `app launch`, `app intent`, `waydroid prop get`.
 
-Refuses with "needs root access": `waydroid shell`, `waydroid logcat`,
-`waydroid bugreport`. `waydroid prop set` was not tested as `user`.
-
-There is no passwordless sudo on the VM; a human with the VM's root password
-can run the three refused actions.
+`waydroid shell`, `waydroid logcat` and `waydroid bugreport` refuse
+without root — the VM has passwordless sudo, so they run as
+`sudo -n waydroid shell …` (the e2e uses exactly that for `pm clear`,
+`input`, `wm`, `settings`, `dumpsys`).
 
 ## The app under test
 
@@ -221,14 +204,15 @@ disabled inputs — the share-link field's text brightness and the folder
 button's pill colour — and the finished one for their re-enabling.
 The VM needs Waydroid and one firewall rule for the
 mock's port — container traffic to VM-local services is dropped outside
-ports 53/67 (see *Networking*).  The script starts the session itself
-when it is down (detached `/opt/bin/sway-waydroid.sh`, per *Starting and
-stopping the Android session*) and waits for the wlroots window; a VM
-without that launcher needs its session started by hand.  The firewall
-rule is added by the script itself when missing, which needs passwordless
-sudo on the VM; without sudo the rule is assumed in place by hand:
-`sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp
-dport <port> accept` — ephemeral until a reboot or service restart.  The disk oracle reads the tree where it physically
+ports 53/67 (see *Networking*).  The script starts the stack itself when
+it is down (weston plus a bare `waydroid`, detached, per *Starting and
+stopping the Android session*), gives the container's eth0 its static
+address, and waits for the weston window and a rendered surface; a frozen
+or dimmed stack gets one pair restart.  The firewall rule is added by the
+script itself when missing — inserted at the head of whichever drop chain
+exists (`ip qubes waydroid-input` on the old template, `ip qubes input` on
+this one), which needs passwordless sudo; without it the script fails
+with a clear message.  The disk oracle reads the tree where it physically
 lives, `~/.local/share/waydroid/data/media/0/<folder>` on the VM (the
 container's `/data` is rbind-mounted from there), owned by Android uids,
 so that check needs passwordless sudo.  `E2E_PORT` and
@@ -420,13 +404,22 @@ further down.
   is privileged (a non-root bind fails with EACCES), so the mock listens on
   an unprivileged port and needs this one rule for it — ephemeral until a
   reboot or a service restart:
-  `sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp dport <port> accept`.
+  `sudo nft insert rule <drop chain> position 0 iifname "waydroid0" tcp dport <port> accept`.
+  The drop chain's name differs between templates: the old Debian one had
+  a dedicated `ip qubes waydroid-input`; this Fedora VM drops in the plain
+  `ip qubes input` (policy drop). The e2e inserts at position 0 of
+  whichever exists and verifies the rule landed.
 
 ## Waydroid template reference (condensed from the forum thread)
 
+**Historical**: this appendix describes the Debian 13 / sway template the
+VM ran until 2026-12-17.  `android-app-tester` now runs Fedora 44 with
+weston (see *Topology* and *Starting and stopping the Android session*);
+the sway-specific steps below no longer apply to it.
+
 Source: https://forum.qubes-os.org/t/waydroid-template/23356 (by
 *apparatus*, with replies by *ludovic*, *brainchild059*, *scales*,
-*PostedPortal*, *n1ete*). The VM `android-app-tester` follows this guide.
+*PostedPortal*, *n1ete*). The VM `android-app-tester` followed this guide.
 
 **Template creation.** Install and update `debian-13-minimal` with the Qubes
 Template Manager, clone it as `d13m-waydroid`. In dom0, add the app-menu

@@ -5,6 +5,17 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Android: the headless e2e now runs on the Fedora/weston VM: the script
+owns the stack (weston at 1024x800 over a 1024x768 guest, then a bare
+`WAYLAND_DISPLAY=wayland-1 waydroid` — the command that attaches the
+surface on this image), drives taps and text through `waydroid shell
+input` instead of xdotool, cuts the weston header off every capture,
+pins the display against headless auto-brightness, gives the container's
+eth0 its static bridge address, inserts the firewall rule into whichever
+drop chain the template has, and recovers a frozen or dimmed stack with
+one pair restart.  Captures arrive in verified slices — the qrexec relay
+truncates long base64 transfers mid-stream.
+
 The GTK edition's headless e2e now drives the app through its AT-SPI
 accessible tree (`scripts/gtk-e2e-driver.py`) inside a private D-Bus
 session: widgets by role and name, the share link set exactly and read
