@@ -127,12 +127,14 @@ host keymap are not in the path:
   `ls -la`, `ping -c`) is swallowed with "unrecognized arguments". Wrap
   such commands in a script pushed to the VM and run
   `sudo -n waydroid shell sh /tmp/x.sh`.
-- **`waydroid app launch` and `waydroid app intent` hide the system UI
-  by design** (they write the `policy_control` secure setting); a clean
-  boot carries no policy. `waydroid show-full-ui` resets it — but on this
-  image it leaves the window empty instead of attaching the surface, so
-  the e2e launches apps with `waydroid app launch` and resets chrome by
-  restarting the session pair.
+- **The desktop chrome vanishes after an app runs** — `waydroid app
+  launch` and `waydroid app intent` hide the system UI by design (they
+  write the `policy_control` secure setting; a clean boot carries no
+  policy), and running an app with `waydroid start` leaves it gone too.
+  `waydroid show-full-ui` restores the full Android desktop in either
+  case — but on this image it leaves the window empty instead of
+  attaching the surface, so the e2e launches apps with `waydroid app
+  launch` and resets chrome by restarting the session pair.
 
 ## waydroid CLI and root
 
