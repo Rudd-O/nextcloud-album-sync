@@ -29,7 +29,8 @@
 // (java-25-openjdk-devel — Gradle's toolchain resolution probes for the
 // JAVA_COMPILER capability, which the headless JRE does not provide;
 // -devel owns bin/javac in the same /usr/lib/jvm tree), clippy
-// (the Fedora RPM behind the `cargo clippy` subcommand) and
+// (the Fedora RPM behind the `cargo clippy` subcommand), sccache
+// (the content-keyed compile cache behind RUSTC_WRAPPER) and
 // rust-std-static-x86_64-pc-windows-gnu (the windows cross std — Fedora
 // ships no rustup-managed toolchain on the agent).  The agent
 // provisions the Android SDK into ~/.local/android-sdk via
@@ -87,6 +88,13 @@ pipeline {
 						returnStdout: true,
 						script: '''sed -n 's/^version[[:space:]]*=[[:space:]]*"\\([^"]*\\)"/\\1/p' Cargo.toml | head -1'''
 					).trim()
+					// The compile-cache path component: JOB_NAME carries the
+					// multibranch job's branch part ("nextcloud-album-sync"
+					// on the branch job, "nextcloud-album-sync/v0.3.0" on a
+					// tag job); the first segment is the project name, the
+					// same for both, so branch and tag jobs share one cache
+					// root.
+					env.PROJECT_NAME_NO_SLASHES = env.JOB_NAME.tokenize('/')[0]
 				}
 				// The root workspace holds Jenkins's own @script/@tmp
 				// machinery, which the Ant default excludes do not cover;
@@ -114,9 +122,18 @@ pipeline {
 			agent { label 'rust && android' }
 			// The agent-side SDK location, set once for every sub-stage
 			// (setup-android.sh installs there; AGP and build-android.sh
-			// resolve it from here).
+			// resolve it from here).  Plus the compile cache: sccache keys
+			// rustc outputs by content, so one cache serves every lane,
+			// workspace and job.  Each cargo sub-stage points
+			// CARGO_TARGET_DIR at its own lane directory under
+			// ~/.cache/rust/<project>/ — separate target dirs, separate
+			// cargo locks, so the sessions never block on each other (the
+			// node lock still orders the stages; the lanes are the
+			// groundwork for running them concurrently).
 			environment {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
+				RUSTC_WRAPPER = "sccache"
+				SCCACHE_DIR = "${HOME}/.cache/sccache"
 			}
 			// One sub-stage per step, so a failure names the step that died.
 			stages {
@@ -130,6 +147,7 @@ pipeline {
 							script {
 								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
 								                  'java-25-openjdk-devel', 'clippy',
+								                  'sccache',
 								                  'rust-std-static-x86_64-pc-windows-gnu'])
 							}
 							sh '''
@@ -154,7 +172,10 @@ pipeline {
 				stage('Cargo test') {
 					steps {
 						lock(resource: "build-${env.NODE_NAME}") {
-							sh 'cargo test'
+							sh '''
+								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
+								cargo test
+							'''
 						}
 					}
 				}
@@ -162,7 +183,15 @@ pipeline {
 					steps {
 						lock(resource: "build-${env.NODE_NAME}") {
 							sh '''
+								# The host check shares the test lane (dev-profile
+								# namespace); the windows check takes the windows
+								# lane.  cargo clippy routes workspace crates
+								# through clippy-driver and everything else through
+								# RUSTC_WRAPPER, so the dependency checks land in
+								# the sccache cache like any other compilation.
+								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
 								cargo clippy --all-targets
+								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
 								cargo clippy --target x86_64-pc-windows-gnu --all-targets
 							'''
 						}
@@ -184,9 +213,10 @@ pipeline {
 					steps {
 						lock(resource: "build-${env.NODE_NAME}") {
 							sh '''
+								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
 								cargo build --release
 								mkdir -p dist
-								cp target/release/nextcloud-album-sync \
+								cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
 									"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
 							'''
 						}
@@ -196,8 +226,9 @@ pipeline {
 					steps {
 						lock(resource: "build-${env.NODE_NAME}") {
 							sh '''
+								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
 								cargo build --release --target x86_64-pc-windows-gnu
-								cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
+								cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
 									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
 							'''
 						}
