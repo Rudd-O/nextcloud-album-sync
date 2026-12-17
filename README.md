@@ -92,26 +92,22 @@ different key would require reinstalling.
 
 The Android app needs no permissions beyond network access: the target
 folder is picked with the system folder picker and remembered for the
-next sync.  The app's implementation (Kotlin + Compose, Material Design 3,
-the picker's URI grant, pasting) is described in Developer.md →
-*Android app*.
+next sync.
 
-Two Android caveats: the sync runs while the app is in the foreground
-(Android may stop it in the background — a **Cancel** button stops it on
-purpose), and only the system CA store is trusted (Android does not let
-apps trust user-installed certificates by default, so a server with a
-self-signed certificate needs the certificate added to the system store —
-a device-admin/root operation — or the desktop build).
+Two Android caveats:
 
-Either way the app opens a single window — the share-link and target-folder
-steps are described under *Using it* below.
+1. The sync runs while the app is in the foreground (Android may stop it
+   in the background — a **Cancel** button stops it on purpose),
+2. Only the system CA store is trusted (Android does not let apps trust
+   user-installed certificates by default, so a server with a self-signed
+   certificate needs the certificate added to the system store).
 
 ### Building from source
 
 Building from source — all platforms, including the Android APK — the test
 suite, and the code structure: see **[Developer.md](Developer.md)**.
 
-## Using it
+## Using the application
 
 The app needs exactly two things: the album's **public share link** and a
 folder on your device.  Then it's two steps.
@@ -123,11 +119,8 @@ it's your album: open it in Nextcloud Memories → *Share* → enable the
 public link and **copy the link**.  It looks like
 `https://cloud.example.com/apps/memories/a/AbCdEf123`.
 
-Only Memories **album** share links are supported, including Nextcloud
-installs under a sub-directory (`.../index.php/apps/memories/a/<token>`);
-Files-app public link shares (`/s/<token>`) are rejected with a hint.  The
-link must stay valid — expired or password-protected links are not
-supported.
+Only Memories **album** share links are supported; links that expired or
+are password-protected are not.
 
 ### 2. Synchronize
 
@@ -140,50 +133,21 @@ target-folder row:
    system folder picker on Android (no permissions needed; see *Android*
    above).
 
-The **Synchronize** button below stays disabled — with a hint about what
-is missing — until both are set; the link and the folder are validated
-when you press it.
+The **Synchronize** button stays disabled until both are set.  While the
+sync runs the inputs stay on screen, greyed out, and a **Cancel** button
+appears next to it; everything is editable again when the sync ends.
 
-While the sync runs the two inputs stay on screen, greyed out: the
-Synchronize button is disabled and labelled **Synchronizing…**, and a
-**Cancel** button appears next to it.  Everything is editable again when
-the sync ends.
+The app then lists the album and the target folder and downloads only
+what is missing or whose size changed; run it again later with the same
+link and folder and only the new or changed files come down.  The
+progress bar shows the files synced and the bytes done, with the transfer
+rate and an ETA.  Individual download failures never interrupt the rest
+of the sync — they are listed on screen — and only fatal errors (the
+album listing or the target folder) stop it.
 
-The app then lists the album and the target folder by name + size and
-downloads — from byte 0, no resume — only what is missing or whose size
-changed.  A progress bar shows the files synced and the bytes done out of
-the album totals; on every edition the transfer rate and an ETA sit on
-one wrapping status line with those counts (e.g. `2 / 3 file(s) ·
-1.1 MiB / 1.3 MiB · 331.5 KiB/s · ETA 4m10s`), and the desktop
-bar also carries the percentage.  The bar keeps moving
-even during one big video, because it tracks in-flight bytes, not just
-completed files.  A single failed download never interrupts the rest of
-the sync: non-fatal errors are logged into a list that only appears when
-an error occurred — a scrollable box on desktop, a scrollable list on
-Android; fatal errors (album listing, target-folder inspection)
-stop the sync and are logged the same way.  The sync ends with the
-progress bar at 100% and a clear *Download finished* indication.
-
-When the album grows, run the app again with the same link and folder:
-only the new or changed files are downloaded.
-
-### What to expect
-
-* **Safe file names** — remote names are sanitized to be valid on FAT32 /
-  NTFS / ext4 (forbidden characters replaced, trailing dots/spaces removed,
-  reserved Windows device names prefixed, 255-byte limit).  Repeated or
-  colliding names get unique ` (1)`, ` (2)`, … suffixes before the
-  extension (`A.mp4`, `A (1).mp4`, …), assigned deterministically so
-  re-runs stay incremental.
-* **Stalled requests give up** — if no data arrives for 30 s during a
-  listing or a download, that request is abandoned and the app moves on.
-* **Stopping is safe** — the **Cancel** button next to Synchronize (all
-  platforms) ends a running sync: in-flight downloads are interrupted
-  immediately, partial `.part` temp files are removed, and completed files
-  are renamed atomically, so no half-written files are ever left behind.
-  Closing the window (desktop) or leaving the app (back button, home
-  gesture on Android) does the same on purpose — the screen reminds you
-  of that while a sync runs.
+File-name sanitisation, stalled-request timeouts, atomic saves and the
+cancellation guarantees are part of the specification: see
+[SPEC.md](SPEC.md) → *Synchronization*.
 
 ## License
 

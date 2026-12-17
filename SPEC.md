@@ -44,7 +44,8 @@ including Nextcloud installs under a sub-directory
 (`.../index.php/apps/memories/a/<token>`); a missing `https://` scheme is
 tolerated; query strings after the token are ignored.  Files-app public
 link shares (`/s/<token>`) are rejected with a hint explaining the
-difference.  Empty or unparseable input is rejected with a message.
+difference.  Empty or unparseable input is rejected with a message.  Expired or
+password-protected links are not supported.
 
 **Synchronize button gating:** the button cannot be pushed until a share link
 has been pasted into the text field *and* a target folder has been selected;
