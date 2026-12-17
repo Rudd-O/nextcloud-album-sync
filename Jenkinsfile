@@ -14,8 +14,9 @@
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
 // and 'android-release-keystore-pass' (secret text); the master node needs
-// gh and git; the agent node needs rust, a JDK, an Android SDK with
-// build-tools and dnf for the rest.
+// gh, git and Android build-tools for apksigner (RPM-provisioned — the
+// pipeline installs no software anywhere); the agent node needs rust, a JDK,
+// an Android SDK with build-tools (same rule) and dnf for the rest.
 pipeline {
 	agent { label 'master' }
 	options {
@@ -90,10 +91,16 @@ pipeline {
 					}
 					sh '''
 						set -eu
-						# Persistent SDK location on the agent: the workspace is
-						# cleaned between builds, ~/.local is not.
-						export ANDROID_HOME="$HOME/.local/android-sdk"
-						./scripts/setup-android.sh
+						# The pipeline never installs the Android SDK: nothing may
+						# be installed on the master, and the agent must use the
+						# preinstalled (RPM-provisioned, outside $HOME) SDK.  Fail
+						# loudly when it is missing instead of installing anything.
+						BT=""
+						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+						done
+						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+						echo "android sdk: $BT"
 						rustup target add x86_64-pc-windows-gnu 2>/dev/null \
 							|| echo "no rustup here; the windows target must be preinstalled"
 						cargo test
@@ -103,7 +110,6 @@ pipeline {
 					sh '''
 						set -eu
 						rm -rf dist
-						export ANDROID_HOME="$HOME/.local/android-sdk"
 						export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 						(cd android && ./gradlew testDebugUnitTest --console=plain)
 						ANDROID_UNSIGNED=1 ./scripts/build-android.sh

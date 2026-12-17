@@ -12,9 +12,10 @@ aligned but unsigned), and master signs the APK with the keystore from the
 Jenkins secret store and publishes once all assets are uploaded.
 `.github/workflows/release.yml` is gone; the test workflows stay.
 `scripts/build-android.sh` gained `ANDROID_UNSIGNED=1`, and
-`scripts/setup-android.sh` honours `ANDROID_HOME` — the pipeline keeps the
-SDK in `~/.local/android-sdk`, which survives the workspace clean between
-builds.
+`scripts/setup-android.sh` honours `ANDROID_HOME`; the Jenkins pipeline
+itself installs no SDK anywhere — agent and signing node use a
+preinstalled, RPM-provisioned SDK (outside `$HOME`) and fail loudly when
+it is missing.
 
 New `scripts/android-e2e.sh`: an end-to-end run of the Android edition on
 a Waydroid VM — the mock Memories server is pushed into and started there,
