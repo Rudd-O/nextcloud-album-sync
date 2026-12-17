@@ -331,6 +331,12 @@ and exits non-zero when any step or assertion fails.  Build first
 
 Traps and conventions:
 
+* The sync target lives under the artifacts dir, and the app's low-space
+  guard (1 GiB headroom per download) rejects every download on a target
+  volume that cannot afford it: the script refuses up front, with the
+  volume's free bytes, instead of driving the app into an empty folder.
+  A small tmpfs-backed `/tmp` is exactly this trap — keep the artifacts
+  dir on a roomier volume.
 * Xephyr nests into an existing X server, so it needs a desktop session to
   nest into (`DISPLAY` set); on a bare console the script falls back to
   Xvfb.

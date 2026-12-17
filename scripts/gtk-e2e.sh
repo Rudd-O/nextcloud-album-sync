@@ -37,9 +37,38 @@ DISP=${E2E_DISPLAY:-:1}
 rm -rf "$ART"
 mkdir -p "$RT" "$TARGET"
 
+# The app's low-space guard (1 GiB headroom per download, SPEC) rejects
+# every file on a target volume that cannot afford it: such a volume lists
+# the album fine and downloads nothing, which reads as "MISSING ..." much
+# later with no clue why.  Fail here, with the reason, before driving the
+# app for nothing.
+free_b=$(df -B1 --output=avail "$TARGET" 2>/dev/null | tail -1 | tr -d ' ')
+if [ "${free_b:-0}" -lt $((1073741824 + 16777216)) ]; then
+    echo "target volume has only ${free_b:-?} bytes free — the app's 1 GiB" >&2
+    echo "headroom guard would reject every download on it; pass an" >&2
+    echo "artifacts directory on a roomier volume." >&2
+    exit 1
+fi
+
 # --- mock Memories server (plain http; the share-link parser accepts it) --
 python3 "$REPO/scripts/mock-memories.py" "$PORT" > "$ART/mock.log" 2>&1 &
 MOCK=$!
+# The app must be able to reach the mock before anything is driven: a mock
+# that died at bind time (port taken) or a refused connection shows up here
+# with the mock's own traceback, instead of as an empty target folder much
+# later.
+mock_code=""
+for _ in $(seq 1 10); do
+    mock_code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' \
+        "http://127.0.0.1:$PORT/apps/memories/api/days" 2>/dev/null || true)
+    [ "$mock_code" = 200 ] && break
+    sleep 0.5
+done
+if [ "$mock_code" != 200 ]; then
+    echo "mock not reachable on 127.0.0.1:$PORT (http '$mock_code'); mock log:" >&2
+    cat "$ART/mock.log" >&2 || true
+    exit 1
+fi
 
 # --- nested X session: Xephyr into the desktop when there is one (a human
 # --- can watch the run), Xvfb otherwise (CI, bare consoles) ---
@@ -113,19 +142,61 @@ for delay in 150 300 600; do
     xdotool key Escape
     sleep 0.5
 done
+# The retry ladder ends silently when the chooser never accepted the path;
+# without this the run walks on to click Synchronize against a modal dialog
+# and fails as an empty target folder much later.
+if xdotool search --name "Select a Folder" | grep -q .; then
+    echo "the folder chooser never accepted $TARGET" >&2
+    exit 1
+fi
 
 # --- run the sync; capture the idle, busy and finished states ---
 import -window root "$ART/00-idle.png"
 xdotool mousemove 81 186 click 1
+# Server truth before the captures: the first request in the mock's log
+# proves the click landed and the app listed.  A miss (coordinates off on
+# this agent's GTK metrics, a dialog still up) fails here with the context
+# dumped, instead of as an empty target folder three assertions later.
+for _ in $(seq 1 30); do
+    grep -q "GET" "$ART/mock.log" 2>/dev/null && break
+    sleep 1
+done
+grep -q "GET" "$ART/mock.log" 2>/dev/null || {
+    echo "the sync never reached the server — the Synchronize click" >&2
+    echo "landed nowhere or a dialog is still up; context:" >&2
+    echo "== app.log:"; tail -20 "$ART/app.log" >&2 || true
+    echo "== mock.log:"; tail -20 "$ART/mock.log" >&2 || true
+    echo "== df:"; df -h "$TARGET" >&2 || true
+    exit 1; }
 sleep 2
 import -window root "$ART/01-busy.png"
-sleep 5
+# The finished capture waits for the files themselves, not a fixed sleep:
+# the engine writes each file once its download completes, so three files
+# in the target is the run being done.  On a loaded agent the old fixed
+# window could capture "finished" while the sync was still in flight and
+# the assertions would read an empty target.
+for _ in $(seq 1 60); do
+    n=0
+    for f in sunset.jpg beach.jpg notes.txt; do
+        [ -f "$TARGET/$f" ] && n=$((n + 1))
+    done
+    [ "$n" -eq 3 ] && break
+    sleep 1
+done
+# The engine writes a file before the UI flips to Finished; a beat keeps the
+# finished capture off that frame (capturing it reads as "not re-enabled").
+sleep 2
 import -window root "$ART/02-finished.png"
 
 # --- assertions ---
 for f in sunset.jpg:524288 beach.jpg:786432 notes.txt:2048; do
     name=${f%%:*}; size=${f##*:}
-    [ -f "$TARGET/$name" ] || { echo "MISSING $name in $TARGET" >&2; exit 1; }
+    [ -f "$TARGET/$name" ] || {
+        echo "MISSING $name in $TARGET — context:" >&2
+        echo "== df:"; df -h "$TARGET" >&2 || true
+        echo "== app.log:"; tail -20 "$ART/app.log" >&2 || true
+        echo "== mock.log:"; tail -20 "$ART/mock.log" >&2 || true
+        exit 1; }
     got=$(stat -c %s "$TARGET/$name")
     [ "$got" = "$size" ] || { echo "$name: expected $size bytes, got $got" >&2; exit 1; }
 done
