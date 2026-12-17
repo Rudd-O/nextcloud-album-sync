@@ -30,7 +30,9 @@ edition)*, *Linux expectations (GTK4 edition)* and *Android expectations*.
 
 ## Sync screen (all platforms)
 
-The sync screen is the only screen in the application.  Upon startup, when it appears,
+The sync screen is the only screen in the application.  The app name
+lives in the window title on desktop; the Android screen carries it as
+its heading.  Upon startup, when it appears,
 the user is prompted with two fields to enter:
 
 1. Paste the Nextcloud share link (text field).

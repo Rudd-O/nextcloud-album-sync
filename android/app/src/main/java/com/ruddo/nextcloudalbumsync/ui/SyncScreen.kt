@@ -40,7 +40,7 @@ fun SyncScreen(
     onCancel: () -> Unit,
 ) {
     Scaffold(
-        topBar = { CenterAlignedTopAppBar(title = { Text("Album Sync") }) },
+        topBar = { CenterAlignedTopAppBar(title = { Text("Nextcloud Album Sync") }) },
     ) { innerPadding ->
         Column(
             modifier = Modifier

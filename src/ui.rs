@@ -107,8 +107,6 @@ impl SyncApp {
         let busy = self.session.busy();
         let started = self.session.started();
 
-        ui.heading("Nextcloud Album Sync");
-        ui.add_space(4.0);
         ui.label("Download a Memories album (shared via public link) to a local folder.");
         ui.add_space(14.0);
 

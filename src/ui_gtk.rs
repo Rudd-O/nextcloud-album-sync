@@ -94,9 +94,6 @@ fn build_ui(app: &Application) {
     root.set_margin_start(24);
     root.set_margin_end(24);
 
-    let heading = Label::new(Some("Nextcloud Album Sync"));
-    heading.add_css_class("title-2");
-    heading.set_halign(gtk::Align::Start);
     let intro = Label::new(Some(
         "Download a Memories album (shared via public link) to a local folder.",
     ));
@@ -196,7 +193,6 @@ fn build_ui(app: &Application) {
     errors_scroll.set_child(Some(&errors_view));
     errors_scroll.set_visible(false);
 
-    root.append(&heading);
     root.append(&intro);
     root.append(&link_label);
     root.append(&entry);

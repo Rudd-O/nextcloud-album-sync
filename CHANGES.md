@@ -5,6 +5,10 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+The desktop editions drop the redundant in-screen "Nextcloud Album Sync"
+heading (the window title already says it); the Android screen title now
+says "Nextcloud Album Sync" as well.
+
 All editions: the transfer rate and ETA sit on one wrapping status line
 with the synced file/byte counts during a download (the redundant "files
 to go" count is gone; the egui bar shows only the percentage). The GTK
