@@ -14,8 +14,8 @@ android {
         // Cargo.toml is the single source of truth for the version;
         // scripts/build-android.sh passes -PappVersion/-PappVersionCode
         // derived from it. The defaults keep plain ./gradlew builds working.
-        versionCode = (findProperty("appVersionCode")?.toString() ?: "100").toInt()
-        versionName = findProperty("appVersion")?.toString() ?: "0.2.0"
+        versionCode = (findProperty("appVersionCode")?.toString() ?: "300").toInt()
+        versionName = findProperty("appVersion")?.toString() ?: "0.3.0"
     }
 
     buildFeatures {

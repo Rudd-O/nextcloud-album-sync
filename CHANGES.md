@@ -3,7 +3,7 @@
 Concise change log. Newest first; a few literal lines per entry.
 Updated on every release (see `AGENTS.md` → Releasing).
 
-## Unreleased
+## 0.3.0 — 2026-12-17
 
 The release pipeline moved from GitHub Actions to the Jenkins multibranch
 job in the `Jenkinsfile`: the `rust && android` agent builds the editions
