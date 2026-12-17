@@ -99,11 +99,12 @@ Traps observed on this VM (2026-12-17):
 
 The capture is the X window (header bar + guest surface): cut the surface
 out with `magick shot.png -crop 1024x768+0+32 +repage guest.png` — the
-guest starts 32 px down. The base64 relay over qrexec **truncates long
-transfers mid-stream** (seen at 24 KiB and 48 KiB of payload): fetch in
-verified slices (`dd bs=1 skip=… count=…` over the base64, each slice its
-own invocation, lengths compared) the way `scripts/android-e2e.sh` does,
-or keep payloads small (crop or JPEG on the VM first).
+guest starts 32 px down. The bombshell-client before 2026-12-17 **truncated
+long base64 transfers mid-stream** (seen at 24 KiB and 48 KiB of payload);
+the current one checksums clean. The e2e still fetches captures in verified
+slices (`dd bs=1 skip=… count=…` over the base64, each slice its own
+invocation, lengths compared) as a defence; small payloads can go in one
+stream, or be cropped / JPEG'd on the VM first.
 
 ## Manipulating the screen
 

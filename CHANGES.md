@@ -13,8 +13,9 @@ input` instead of xdotool, cuts the weston header off every capture,
 pins the display against headless auto-brightness, gives the container's
 eth0 its static bridge address, inserts the firewall rule into whichever
 drop chain the template has, and recovers a frozen or dimmed stack with
-one pair restart.  Captures arrive in verified slices — the qrexec relay
-truncates long base64 transfers mid-stream.
+one pair restart.  Captures arrive in verified slices — the bombshell
+relay used to truncate long base64 transfers mid-stream; it is fixed, and
+the slices stay as a defence.
 
 The GTK edition's headless e2e now drives the app through its AT-SPI
 accessible tree (`scripts/gtk-e2e-driver.py`) inside a private D-Bus
