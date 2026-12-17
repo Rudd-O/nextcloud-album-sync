@@ -18,10 +18,11 @@
 #        the nested-X display number.
 #
 # Needs: a session bus (the script re-execs itself under dbus-run-session),
-# the at-spi2 registry (at-spi2-core), python3 with gi and the Atspi
-# typelib, Xephyr or Xvfb, ImageMagick (`import`), xdotool (only for the
-# in-process chooser's Ctrl+L shortcut), and a built
-# `target/release/nextcloud-album-sync`.
+# the at-spi2 stack (at-spi2-core: the registry binary and the
+# accessibility.conf the run's own accessibility bus is started from),
+# python3 with gi and the Atspi typelib, Xephyr or Xvfb, ImageMagick
+# (`import`), xdotool (only for the in-process chooser's Ctrl+L shortcut),
+# and a built `target/release/nextcloud-album-sync`.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,7 +53,7 @@ fi
 rm -rf "$ART"
 mkdir -p "$RT" "$TARGET"
 
-cleanup() { kill ${APP:-} ${MOCK:-} ${XPROG:-} ${REG:-} 2> /dev/null || true; }
+cleanup() { kill ${APP:-} ${MOCK:-} ${XPROG:-} ${REG:-} ${A11Y:-} 2> /dev/null || true; }
 # On failure, ship the artifacts somewhere a developer can read: the agent's
 # workspace is invisible from outside the build, and a failed run's screen
 # and logs are the only evidence of why.  NCAS_E2E_EXFIL is host:dir (scp,
@@ -84,7 +85,14 @@ trap finish EXIT
 # later with no clue why.  Fail here, with the reason, before driving the
 # app for nothing.
 free_b=$(df -B1 --output=avail "$TARGET" 2>/dev/null | tail -1 | tr -d ' ')
-if [ "${free_b:-0}" -lt $((1073741824 + 16777216)); then
+# Sanitised rather than defaulted inside the test: a df hiccup must not turn
+# into a shell syntax error at the check (an agent run reported
+# "[: missing ']'" here).  1 GiB headroom plus a margin for the artifacts.
+case "$free_b" in
+    (*[!0-9]*|"") free_b=0 ;;
+esac
+NEED_B=1090519040
+if [ "$free_b" -lt "$NEED_B" ]; then
     echo "target volume has only ${free_b:-?} bytes free — the app's 1 GiB" >&2
     echo "headroom guard would reject every download on it; pass an" >&2
     echo "artifacts directory on a roomier volume." >&2
@@ -115,12 +123,41 @@ if [ "$mock_code" != 200 ]; then
     exit 1
 fi
 
-# --- the AT-SPI registry: no D-Bus activation file ships with it, so the
-# --- run starts it by hand inside the session bus.
+# --- the AT-SPI stack, owned by the run: the accessibility bus and the
+# --- registry.  The a11y bus is normally D-Bus-activated (org.a11y.Bus ->
+# --- at-spi-bus-launcher), but that path depends on the host's session
+# --- plumbing — a user systemd manager, a launcher binary that execs — and
+# --- a bare agent has neither in a form this run can use (the Jenkins agent
+# --- answered the activation with "Permission denied").  So start the bus
+# --- by hand exactly as the launcher would: dbus-daemon with the distro's
+# --- accessibility config, and point every AT-SPI client at it with
+# --- AT_SPI_BUS_ADDRESS, which libatspi honours.  The activation
+# --- environment carries the address to processes the bus starts later (the
+# --- portal and its gtk backend), so a portal-shaped folder chooser is
+# --- reachable as well.
+A11Y_CONF=/usr/share/defaults/at-spi2/accessibility.conf
+[ -f "$A11Y_CONF" ] || {
+    echo "no $A11Y_CONF — install at-spi2-core" >&2; exit 1; }
 REG_BIN=$(command -v at-spi2-registryd 2>/dev/null \
     || echo /usr/libexec/at-spi2-registryd)
 [ -x "$REG_BIN" ] || {
     echo "no at-spi2 registry binary — install at-spi2-core" >&2; exit 1; }
+dbus-daemon --config-file="$A11Y_CONF" --print-address \
+    > "$ART/a11y.addr" 2> "$ART/a11y.log" &
+A11Y=$!
+for _ in $(seq 1 20); do
+    [ -s "$ART/a11y.addr" ] && break
+    sleep 0.5
+done
+A11Y_ADDR=$(cat "$ART/a11y.addr" 2>/dev/null || true)
+[ -n "$A11Y_ADDR" ] || {
+    echo "the accessibility bus never published an address:" >&2
+    cat "$ART/a11y.log" >&2 || true
+    exit 1; }
+export AT_SPI_BUS_ADDRESS="$A11Y_ADDR"
+dbus-update-activation-environment AT_SPI_BUS_ADDRESS "$A11Y_ADDR" \
+    > /dev/null 2>&1 || true
+# The registry itself has no D-Bus activation file: start it by hand too.
 "$REG_BIN" > "$ART/registry.log" 2>&1 &
 REG=$!
 
@@ -139,7 +176,7 @@ sleep 1.5
 export DISPLAY="$DISP"
 
 # --- the app, off every session bus but the run's own ---
-env XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" NO_AT_BRIDGE=1 "$BIN" \
+env XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" "$BIN" \
     > "$ART/app.log" 2>&1 &
 APP=$!
 

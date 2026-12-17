@@ -320,9 +320,13 @@ and exits non-zero when any step or assertion fails.  Build first
 * a nested X session: Xephyr into the running desktop's `DISPLAY` when
   there is one to nest into — a human can watch the run — Xvfb otherwise;
   CI clears `DISPLAY` for the step so the lane is always Xvfb;
-* a private D-Bus session (`dbus-run-session`) with an AT-SPI registry
-  started by hand inside it: app, portal and driver share one bus, and
-  the run stays off the developer's real session;
+* a private D-Bus session (`dbus-run-session`) owning the whole AT-SPI
+  stack: the accessibility bus is started by hand (`dbus-daemon` with the
+  distro's `accessibility.conf`, published through `AT_SPI_BUS_ADDRESS`,
+  which libatspi honours — D-Bus activation of `org.a11y.Bus` depends on
+  host session plumbing that bare agents lack) and the AT-SPI registry
+  runs inside it, so app, portal and driver share one bus and the run
+  stays off the developer's real session;
 * `scripts/mock-memories.py` on a local port with a wider chunk delay
   (the share link may use plain `http://` against it), so the busy
   capture sees the run in flight;
