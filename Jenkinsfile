@@ -93,47 +93,105 @@ pipeline {
 		}
 		stage('Build and test') {
 			agent { label 'rust && android' }
-			steps {
-				dir('src') {
-					unstash 'source'
-					script {
-						funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless', 'clippy'])
+			// One sub-stage per step, so a failure names the step that died.
+			stages {
+				stage('Provision toolchain') {
+					steps {
+						dir('src') {
+							unstash 'source'
+							script {
+								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless', 'clippy'])
+							}
+							sh '''
+								set -eu
+								# The agent provisions the SDK into ~/.local/android-sdk
+								# (idempotent, and outside the workspace so the clean
+								# checkout between builds does not wipe it); the master
+								# installs nothing at all.
+								export ANDROID_HOME="$HOME/.local/android-sdk"
+								./scripts/setup-android.sh
+								BT=""
+								for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+									[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+								done
+								[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+								rm -rf dist
+								rustup target add x86_64-pc-windows-gnu 2>/dev/null \
+									|| echo "no rustup here; the windows target must be preinstalled"
+							'''
+						}
 					}
-					sh '''
-						set -eu
-						# The agent provisions the SDK into ~/.local/android-sdk
-						# (idempotent, and outside the workspace so the clean
-						# checkout between builds does not wipe it); the master
-						# installs nothing at all.
-						export ANDROID_HOME="$HOME/.local/android-sdk"
-						./scripts/setup-android.sh
-						BT=""
-						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
-						done
-						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-						rustup target add x86_64-pc-windows-gnu 2>/dev/null \
-							|| echo "no rustup here; the windows target must be preinstalled"
-						cargo test
-						cargo clippy --all-targets
-						cargo clippy --target x86_64-pc-windows-gnu --all-targets
-					'''
-					sh '''
-						set -eu
-						rm -rf dist
-						export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-						(cd android && ./gradlew testDebugUnitTest --console=plain)
-						ANDROID_UNSIGNED=1 ./scripts/build-android.sh
-						cargo build --release
-						cargo build --release --target x86_64-pc-windows-gnu
-						mkdir -p dist
-						cp target/release/nextcloud-album-sync \
-							"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-						cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
-							"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-						file dist/*
-					'''
-					stash includes: 'dist/*', name: 'dist'
+				}
+				stage('Cargo test') {
+					steps {
+						dir('src') { sh 'cargo test' }
+					}
+				}
+				stage('Clippy') {
+					steps {
+						dir('src') {
+							sh '''
+								cargo clippy --all-targets
+								cargo clippy --target x86_64-pc-windows-gnu --all-targets
+							'''
+						}
+					}
+				}
+				stage('Gradle tests') {
+					steps {
+						dir('src') {
+							sh '''
+								set -eu
+								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+								(cd android && ./gradlew testDebugUnitTest --console=plain)
+							'''
+						}
+					}
+				}
+				stage('Build linux') {
+					steps {
+						dir('src') {
+							sh '''
+								set -eu
+								cargo build --release
+								mkdir -p dist
+								cp target/release/nextcloud-album-sync \
+									"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+							'''
+						}
+					}
+				}
+				stage('Build windows') {
+					steps {
+						dir('src') {
+							sh '''
+								set -eu
+								cargo build --release --target x86_64-pc-windows-gnu
+								cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
+									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+							'''
+						}
+					}
+				}
+				stage('Build android (unsigned)') {
+					steps {
+						dir('src') {
+							sh '''
+								set -eu
+								# Same agent-side SDK location as the provision step.
+								export ANDROID_HOME="$HOME/.local/android-sdk"
+								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+							'''
+						}
+					}
+				}
+				stage('Collect artifacts') {
+					steps {
+						dir('src') {
+							sh 'file dist/*'
+							stash includes: 'dist/*', name: 'dist'
+						}
+					}
 				}
 			}
 		}
