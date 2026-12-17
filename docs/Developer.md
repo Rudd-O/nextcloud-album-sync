@@ -367,11 +367,16 @@ Traps and conventions:
 * State assertions are AT-SPI queries (SENSITIVE, Text, Action), not
   pixel comparisons: theme- and metrics-independent.  The captures remain
   as human evidence; `magick compare` is gone with the pixel oracles.
-* The run reaps its own process group at the end (setsid re-exec, then a
-  detached reaper kills the group a moment after the script exits): the
-  portal, the gvfs helpers — the wsdd listeners among them — and X hang
-  off the session bus, not off the script, so a kill list of direct
-  children left them orphaned on the machine.
+* The run reaps its own process group at the end: the setsid re-exec makes
+  the run its own group and publishes the group number (the shell below
+  the dbus re-exec is a member, not the leader, so its `$$` names no
+  group), and a detached reaper outside the group kills it a moment after
+  the script exits.  TERM/INT/HUP run the same cleanup — bash does not run
+  the EXIT trap on signals it does not trap, and a killed run otherwise
+  leaves Xvfb, the registries and the mock behind.  Without the reaper the
+  portal and gvfs helpers — the wsdd listeners among them — hang off the
+  session bus, not off the script, so a kill list of direct children
+  leaves them orphaned on the machine.
 * Exit codes are not the evidence — read the idle/busy/finished captures.
   And read the script's own status without a pipe (`script > log 2>&1;
   echo $?`): `script | tail` reports the tail's status, not the script's.

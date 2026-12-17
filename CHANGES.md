@@ -5,6 +5,13 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+GTK e2e: the process-group reaper is fixed — it killed the `$$` of the
+shell below the D-Bus re-exec, a number that names no process group, so
+the activated helpers could outlive the run.  The setsid leader now
+publishes the group number and the detached reaper kills that.  TERM/INT/
+HUP traps run the same cleanup, so a killed run no longer leaves Xvfb,
+the AT-SPI registries and the mock behind.
+
 CI: every build archives `dist/*` — the binaries that get published — and
 `test/<lane>/` — each lane's test output: the cargo lane's logs, the GTK
 e2e's captures under `test/linux/`, the Android unit tests' JUnit XML and

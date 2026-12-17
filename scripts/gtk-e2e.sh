@@ -54,6 +54,15 @@ if [ -z "${NCAS_E2E_SETSID:-}" ]; then
     exec setsid bash "$0" "$@"
 fi
 
+# The re-exec above made this shell its own process group leader (PID =
+# PGID = SID): publish the group number for finish()'s reaper.  The shell
+# below the dbus-run-session re-exec is a member of this group but not its
+# leader, so its $$ is not the number to kill by.  The leader check keeps
+# a hand-set NCAS_E2E_SETSID from publishing the caller's own group.
+if [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ]; then
+    export NCAS_E2E_PGID=$$
+fi
+
 # AT-SPI needs one session bus shared by the app, the registry and the
 # driver; a fresh dbus session also keeps the run off the developer's real
 # one.  Re-exek ourselves inside it, once.
@@ -88,20 +97,34 @@ exfil() {
                 && cp -a "$ART" "$NCAS_E2E_EXFIL/failure-$(date +%s)" || true ;;
     esac
 }
+FINISHED=0
 finish() {
-    local rc=$?
+    if [ "$FINISHED" = 1 ]; then return 0; fi
+    FINISHED=1
+    local rc=${1:-$?}
     cleanup
     exfil "$rc"
     # The activated helpers are not on the kill list above and outlive us
-    # otherwise: a detached helper outside this process group (which the
-    # setsid re-exec above made ours) takes the whole group down a moment
-    # after we exit, so the exit code reaches the caller first.
-    setsid sh -c "sleep 2; kill -TERM -- -$$ 2>/dev/null; sleep 2; kill -KILL -- -$$ 2>/dev/null" \
-        </dev/null >/dev/null 2>&1 &
-    disown 2>/dev/null || true
+    # otherwise: they hang off the session bus, and when the bus dies they
+    # are reparented, not killed.  The run's whole process group — the one
+    # the setsid re-exec created, whose number the leader published — goes
+    # down with a detached reaper outside it, a moment after we exit, so
+    # the exit code reaches the caller first.  The group number is the
+    # leader's $$, not this shell's: this shell is a member, not the leader.
+    if [ -n "${NCAS_E2E_PGID:-}" ]; then
+        setsid sh -c "sleep 2; kill -TERM -- -$NCAS_E2E_PGID 2>/dev/null; sleep 2; kill -KILL -- -$NCAS_E2E_PGID 2>/dev/null" \
+            </dev/null >/dev/null 2>&1 &
+        disown 2>/dev/null || true
+    fi
     exit "$rc"
 }
 trap finish EXIT
+# bash does not run the EXIT trap on signals it does not trap itself:
+# without these, a killed run leaks everything cleanup() would have killed
+# (Xvfb, the registries, the mock — the leftovers observed on 2026-12-17).
+trap 'finish 143' TERM
+trap 'finish 130' INT
+trap 'finish 129' HUP
 
 # The app's low-space guard (1 GiB headroom per download, SPEC) rejects
 # every file on a target volume that cannot afford it: such a volume lists
