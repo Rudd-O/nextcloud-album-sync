@@ -21,8 +21,9 @@
 // gh and git; the agent node needs rust and an Android SDK with build-tools
 // (preinstalled, RPM-provisioned — nothing is installed on the master);
 // dnf covers the rest there: gtk4-devel, mingw64-gcc, the JDK
-// (java-25-openjdk-headless — Gradle compiles through the in-process
-// compiler API, so the javac binary from -devel is not needed), clippy
+// (java-25-openjdk-devel — Gradle's toolchain resolution probes for the
+// JAVA_COMPILER capability, which the headless JRE does not provide;
+// -devel owns bin/javac in the same /usr/lib/jvm tree), clippy
 // (the Fedora RPM behind the `cargo clippy` subcommand) and
 // rust-std-static-x86_64-pc-windows-gnu (the windows cross std — Fedora
 // ships no rustup-managed toolchain on the agent).  The agent
@@ -109,7 +110,7 @@ pipeline {
 							unstash 'source'
 							script {
 								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
-								                  'java-25-openjdk-headless', 'clippy',
+								                  'java-25-openjdk-devel', 'clippy',
 								                  'rust-std-static-x86_64-pc-windows-gnu'])
 							}
 							sh '''
