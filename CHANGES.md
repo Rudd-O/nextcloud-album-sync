@@ -13,9 +13,10 @@ HUP traps run the same cleanup, so a killed run no longer leaves Xvfb,
 the AT-SPI registries and the mock behind.
 
 CI: every build archives `dist/*` — the binaries that get published — and
-`test/<lane>/` — each lane's test output: the cargo lane's logs, the GTK
-e2e's captures under `test/linux/`, the Android unit tests' JUnit XML and
-HTML report under `test/android/` — whether it passed or failed.
+`qa/<lane>/` — each lane's test output: the cargo lane's logs, the GTK
+e2e's captures under `qa/linux/`, the Android unit tests' JUnit XML and
+HTML report under `qa/android/` — whether it passed or failed.  The
+unsigned APK stays an intermediate (`dist-staging/`), never archived.
 
 Android: the headless e2e now runs on the Fedora/weston VM: the script
 owns the stack (weston at 1024x800 over a 1024x768 guest, then a bare

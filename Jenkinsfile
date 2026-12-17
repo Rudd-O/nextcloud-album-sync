@@ -184,7 +184,7 @@ pipeline {
 									[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
 								done
 								[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-								rm -rf dist
+								rm -rf dist dist-staging qa
 								# The windows target's std comes from the
 								# rust-std-static-x86_64-pc-windows-gnu RPM (same
 								# version line as the rust/cargo/clippy RPMs).
@@ -219,18 +219,18 @@ pipeline {
 										# cache like any other compilation.
 										#
 										# The lane's output is archived with
-										# the build (test/test/): tee streams
+										# the build (qa/test/): tee streams
 										# it to the console and captures it,
 										# and the command's exit status rides
 										# in a side file — a pipeline's status
 										# is tee's, not the command's.
-										mkdir -p test/test
+										mkdir -p qa/test
 										rm -f /tmp/ncas-cargo-test-rc.$$
-										( cargo test; echo $? > /tmp/ncas-cargo-test-rc.$$ ) 2>&1 | tee test/test/cargo-test.log
+										( cargo test; echo $? > /tmp/ncas-cargo-test-rc.$$ ) 2>&1 | tee qa/test/cargo-test.log
 										[ "$(cat /tmp/ncas-cargo-test-rc.$$)" -eq 0 ]
 										rm -f /tmp/ncas-cargo-test-rc.$$
 										rm -f /tmp/ncas-clippy-rc.$$
-										( cargo clippy --all-targets; echo $? > /tmp/ncas-clippy-rc.$$ ) 2>&1 | tee test/test/clippy.log
+										( cargo clippy --all-targets; echo $? > /tmp/ncas-clippy-rc.$$ ) 2>&1 | tee qa/test/clippy.log
 										[ "$(cat /tmp/ncas-clippy-rc.$$)" -eq 0 ]
 										rm -f /tmp/ncas-clippy-rc.$$
 									'''
@@ -278,7 +278,7 @@ pipeline {
 										NCAS_GTK_E2E_BIN="$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
 										E2E_DISPLAY=":$((BUILD_NUMBER % 90 + 10))" \
 										NCAS_E2E_EXFIL="jenkins.castle:/home/user/ncas-e2e-failures" \
-										scripts/gtk-e2e.sh "$WORKSPACE/test/linux"
+										scripts/gtk-e2e.sh "$WORKSPACE/qa/linux"
 									'''
 								}
 							}
@@ -292,10 +292,14 @@ pipeline {
 									(cd android && ./gradlew testDebugUnitTest --console=plain)
 									# The lane's test output, archived with the
 									# build: the JUnit XML and the HTML report.
-									mkdir -p test/android/junit test/android/html
-									cp -a android/app/build/test-results/testDebugUnitTest/. test/android/junit/
-									cp -a android/app/build/reports/tests/testDebugUnitTest/. test/android/html/
-									ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+									mkdir -p qa/android/junit qa/android/html
+									cp -a android/app/build/test-results/testDebugUnitTest/. qa/android/junit/
+									cp -a android/app/build/reports/tests/testDebugUnitTest/. qa/android/html/
+									# The unsigned APK is the signing stage's
+									# input, not a publishable binary: OUT_DIR
+									# keeps it out of dist/, which holds only
+									# the binaries that get published.
+									OUT_DIR=dist-staging ANDROID_UNSIGNED=1 ./scripts/build-android.sh
 								'''
 							}
 						}
@@ -304,22 +308,27 @@ pipeline {
 				stage('Collect artifacts') {
 					steps {
 						sh 'file dist/*'
-						stash includes: 'dist/*', name: 'dist'
+						# dist-staging (the unsigned APK) travels to the Sign
+						# stage, which may land on a different executor.
+						stash includes: 'dist/*,dist-staging/*', name: 'dist'
 					}
 				}
 			}
 			post {
 				always {
 					// What a run leaves behind, whatever the lanes' verdict:
-					// dist/ holds the binaries that get published; test/
-					// holds each lane's test output — the cargo lane's logs
-					// (test/test/), the GTK e2e's captures and logs
-					// (test/linux/), the Android unit tests' JUnit XML and
-					// HTML report (test/android/); the windows lane builds
-					// and lints, it tests nothing.  Archived even when a
-					// lane failed — a failed run's output is the evidence —
-					// and empty where a lane produced nothing.
-					archiveArtifacts artifacts: 'dist/*,test/**',
+					// dist/ holds the binaries that get published (the
+					// unsigned APK intermediate lives in dist-staging/ and
+					// is never archived — a master build has no signed APK
+					// to archive; signing is release-only); qa/ holds each
+					// lane's test output — the cargo lane's logs (qa/test/),
+					// the GTK e2e's captures and logs (qa/linux/), the
+					// Android unit tests' JUnit XML and HTML report
+					// (qa/android/); the windows lane builds and lints, it
+					// tests nothing.  Archived even when a lane failed — a
+					// failed run's output is the evidence — and empty where
+					// a lane produced nothing.
+					archiveArtifacts artifacts: 'dist/*,qa/**',
 						allowEmptyArchive: true,
 						onlyIfSuccessful: false
 				}
@@ -389,7 +398,7 @@ pipeline {
 						BT="$(ls -1d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
 						[ -n "$BT" ] || { echo "no build-tools under $SDK" >&2; exit 1; }
 						APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
-						UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
+						UNSIGNED="dist-staging/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
 						"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
 							--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
 						"$BT/apksigner" verify "$APK"
@@ -398,7 +407,8 @@ pipeline {
 				}
 				stash includes: 'dist/*', name: 'dist'
 				// The archived binaries are the published ones: dist/ now
-				// carries the signed APK (the unsigned one is gone).
+				// carries the signed APK; the unsigned intermediate stayed
+				// in dist-staging/ and was never archived.
 				archiveArtifacts artifacts: 'dist/*',
 					allowEmptyArchive: true,
 					onlyIfSuccessful: false

@@ -387,11 +387,13 @@ points it at the lane's release binary and `E2E_DISPLAY` at its display
 number.
 
 Every build archives its artifacts under two roots, whatever the verdict:
-`dist/` — the binaries that get published — and `test/` — each lane's test
-output: the cargo lane's logs under `test/test/`, this script's captures
-and logs under `test/linux/`, the Android unit tests' JUnit XML and HTML
-report under `test/android/`.  The windows lane builds and lints; it tests
-nothing, so it archives nothing of its own.
+`dist/` — the binaries that get published — and `qa/` — each lane's test
+output: the cargo lane's logs under `qa/test/`, this script's captures and
+logs under `qa/linux/`, the Android unit tests' JUnit XML and HTML report
+under `qa/android/`.  The unsigned APK lands in neither: it is the signing
+stage's intermediate (`dist-staging/` in the pipeline), not a publishable
+binary.  The windows lane builds and lints; it tests nothing, so it
+archives nothing of its own.
 
 ## Android app
 
