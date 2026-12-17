@@ -3,7 +3,7 @@
 # Release workflow. Runs only when the Android project or its build
 # scripts change. No packaging here — see release.yml.
 
-name: Android
+name: Android test and build
 
 on:
   push:
