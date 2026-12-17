@@ -7,8 +7,10 @@
 # Usage: scripts/gtk-e2e.sh [artifacts-dir]     (default /tmp/ncas-e2e)
 #
 # Needs: xdotool, ImageMagick (`import`), Xephyr or Xvfb, python3, and a
-# built `target/release/nextcloud-album-sync`.  Window coordinates below
-# assume the 1024x768 nested screen and the default window layout.
+# built `target/release/nextcloud-album-sync`.  The click coordinates below
+# assume the default 520x400 window without an in-screen heading; re-measure
+# them (screenshot + read) when the layout changes — the script fails loudly
+# if a click lands nowhere.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -112,7 +114,7 @@ W=$(wait_for "Nextcloud Album Sync" 10)
 
 # Type the share link.
 xdotool windowfocus "$W"
-xdotool mousemove 250 125 click 1
+xdotool mousemove 250 86 click 1
 sleep 1
 xdotool type --delay 45 "http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
 sleep 1
@@ -120,7 +122,7 @@ sleep 1
 # Pick the target folder in the in-session chooser.  Synthetic typing into
 # the location entry drops characters under load, so verify the chooser
 # actually closed and retry slower on failure.
-xdotool mousemove 97 171 click 1
+xdotool mousemove 97 130 click 1
 for delay in 150 300 600; do
     D=$(wait_for "Select a Folder" 15)
     xdotool windowfocus "$D"
@@ -140,7 +142,7 @@ for delay in 150 300 600; do
 done
 
 # Run the sync; capture the busy and finished states.
-xdotool mousemove 81 215 click 1
+xdotool mousemove 81 186 click 1
 sleep 2
 import -window root "$ART/01-busy.png"
 sleep 5

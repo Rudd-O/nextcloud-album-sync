@@ -5,6 +5,11 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+The GTK window opens 400 px tall instead of 640 — the idle content only
+fills ~290 px; the window still grows when a sync adds the progress area.
+`scripts/gtk-e2e.sh` re-measured its click coordinates for the
+heading-less layout.
+
 The desktop editions drop the redundant in-screen "Nextcloud Album Sync"
 heading (the window title already says it); the Android screen title now
 says "Nextcloud Album Sync" as well.

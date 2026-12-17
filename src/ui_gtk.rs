@@ -81,7 +81,7 @@ fn build_ui(app: &Application) {
         .application(app)
         .title("Nextcloud Album Sync")
         .default_width(520)
-        .default_height(640)
+        .default_height(400)
         .build();
 
     // ---- the single column: inputs, run controls, progress, error log ----
