@@ -4,9 +4,10 @@
 // Build, test and sign every push on the 'rust && android' agent; on a
 // version tag (v<major>.<minor>.<micro>) additionally cut the GitHub
 // release: the agent builds the three editions (Android aligned-but-
-// unsigned, via ANDROID_UNSIGNED=1) and signs the APK with the keystore
-// from the Jenkins secret store — the signing step is the only one that
-// ever sees the key, and the agent is the node that has the Android SDK,
+// unsigned, via ANDROID_UNSIGNED=1), then signs the APK with the keystore
+// from the Jenkins secret store — build+test and sign are separate stages
+// (the dist travels by stash between them), and the signing step is the
+// only one that ever sees the key, on the node that has the Android SDK,
 // so no node installs anything extra.  Master then creates the draft
 // release with the CHANGES.md notes (only after a successful build) and
 // publishes once all assets are uploaded, so a failed build leaves
@@ -82,7 +83,7 @@ pipeline {
 				}
 			}
 		}
-		stage('Build, test and sign') {
+		stage('Build and test') {
 			agent { label 'rust && android' }
 			steps {
 				dir('src') {
@@ -101,7 +102,6 @@ pipeline {
 							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
 						done
 						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-						printf '%s\n' "$BT" > .sdk-path
 						rustup target add x86_64-pc-windows-gnu 2>/dev/null \
 							|| echo "no rustup here; the windows target must be preinstalled"
 						cargo test
@@ -123,15 +123,29 @@ pipeline {
 							"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
 						file dist/*
 					'''
-					// Signing on the agent: the node that has the Android SDK,
-					// and the only step in which the keystore secrets exist.
+					stash includes: 'dist/*', name: 'dist'
+				}
+			}
+		}
+		// Signing as its own stage: the keystore secrets exist only here,
+		// and the signed dist travels by stash in case this stage lands on
+		// a different executor of the same label.
+		stage('Sign the APK') {
+			agent { label 'rust && android' }
+			steps {
+				dir('src') {
+					unstash 'dist'
 					withCredentials([
 						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
 						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
 					]) {
 						sh '''
 							set -eu
-							BT="$(cat .sdk-path)"
+							BT=""
+							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+							done
+							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
 							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
 							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
 							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
