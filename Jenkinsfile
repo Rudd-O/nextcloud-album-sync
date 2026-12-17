@@ -22,8 +22,10 @@
 // (preinstalled, RPM-provisioned — nothing is installed on the master);
 // dnf covers the rest there: gtk4-devel, mingw64-gcc, the JDK
 // (java-25-openjdk-headless — Gradle compiles through the in-process
-// compiler API, so the javac binary from -devel is not needed) and clippy
-// (the Fedora RPM behind the `cargo clippy` subcommand).  The agent
+// compiler API, so the javac binary from -devel is not needed), clippy
+// (the Fedora RPM behind the `cargo clippy` subcommand) and
+// rust-std-static-x86_64-pc-windows-gnu (the windows cross std — Fedora
+// ships no rustup-managed toolchain on the agent).  The agent
 // provisions the Android SDK into ~/.local/android-sdk via
 // scripts/setup-android.sh (idempotent, outside the workspace); the master
 // installs nothing.
@@ -100,7 +102,9 @@ pipeline {
 						dir('src') {
 							unstash 'source'
 							script {
-								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless', 'clippy'])
+								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
+								                  'java-25-openjdk-headless', 'clippy',
+								                  'rust-std-static-x86_64-pc-windows-gnu'])
 							}
 							sh '''
 								set -eu
@@ -116,8 +120,9 @@ pipeline {
 								done
 								[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
 								rm -rf dist
-								rustup target add x86_64-pc-windows-gnu 2>/dev/null \
-									|| echo "no rustup here; the windows target must be preinstalled"
+								# The windows target's std comes from the
+								# rust-std-static-x86_64-pc-windows-gnu RPM (same
+								# version line as the rust/cargo/clippy RPMs).
 							'''
 						}
 					}
