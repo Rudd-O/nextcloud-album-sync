@@ -5,7 +5,9 @@ incremental synchronization** of a [Nextcloud Memories](https://memories.gallery
 album — shared to you as a public hyperlink — from the remote server to a
 folder on your computer.
 
-![sync screen](docs/screenshot.png)
+| Linux (GTK 4) | Android |
+| ------------- | ------- |
+| <img src="docs/gtk.png" alt="GTK sync screen (Linux)" width="390"> | <img src="docs/android.png" alt="Android sync screen" width="390"> |
 
 ## Why?
 
@@ -141,13 +143,11 @@ The app then lists the album and the target folder and downloads only
 what is missing or whose size changed; run it again later with the same
 link and folder and only the new or changed files come down.  The
 progress bar shows the files synced and the bytes done, with the transfer
-rate and an ETA.  Individual download failures never interrupt the rest
-of the sync — they are listed on screen — and only fatal errors (the
-album listing or the target folder) stop it.
+rate and an ETA.
 
-File-name sanitisation, stalled-request timeouts, atomic saves and the
-cancellation guarantees are part of the specification: see
-[SPEC.md](SPEC.md) → *Synchronization*.
+Individual download failures never interrupt the rest of the sync — they
+are listed on screen — and only fatal errors (the album listing or the
+target folder) stop the process.
 
 ## License
 
