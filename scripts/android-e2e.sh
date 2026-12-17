@@ -3,7 +3,8 @@
 # bombshell: pushes and starts the mock Memories server inside the VM,
 # builds and installs the debug APK, launches the app, types the share
 # link, presses Synchronize, waits for the screen to settle and keeps the
-# captures.  Exits non-zero when a step fails.
+# captures; it also asserts the share-link field and the folder button grey
+# out during the run and come back after.  Exits non-zero when a step fails.
 #
 # Usage: NCAS_ANDROID_E2E_VM=<bombshell vm> scripts/android-e2e.sh [artifacts-dir]
 #        (default artifacts dir /tmp/ncas-android-e2e; E2E_PORT overrides the
@@ -222,5 +223,38 @@ rm -f "$ART/poll.png" "$ART/.cur.png" "$ART/.prev.png"
 # Sanity: the finished screen must differ from the typed-idle screen.
 d=$(ae "$ART/01-typed.png" "$ART/03-finished.png" || true)
 [ "${d:-0}" -gt 500 ] || { echo "nothing happened after tapping Synchronize" >&2; exit 1; }
+
+# --- inputs greyed out while the sync runs, re-enabled after ---
+# The share-link field's text is white when enabled and grey (Material 3
+# disabled state, ~38% opacity) when disabled: threshold the text crop and
+# report the bright-pixel fraction.  The folder button is a light-purple
+# pill when enabled, a dark-grey one when disabled (mean red channel).
+# Measured on the 1024x768 window: enabled text ~42/255 bright, disabled
+# ~0; button red 185 enabled / 43 disabled.
+text_bright() {
+    magick "$1" -crop 460x22+40+157 +repage -colorspace Gray \
+        -threshold 55% -format '%[fx:int(255*mean)]' info:
+}
+btn_red() {
+    magick "$1" -crop 108x44+896+256 +repage -resize 1x1 \
+        -format '%[fx:int(255*r)]' info:
+}
+tb_typed=$(text_bright "$ART/01-typed.png")
+tb_busy=$(text_bright "$ART/02-busy.png")
+tb_done=$(text_bright "$ART/03-finished.png")
+{ [ "$tb_typed" -gt 20 ] && [ "$tb_done" -gt 20 ]; } || {
+    echo "share-link text not bright when enabled (typed $tb_typed, finished $tb_done)" >&2
+    exit 1; }
+[ "$tb_busy" -lt 10 ] || {
+    echo "share-link field not greyed out while busy (bright $tb_busy)" >&2
+    exit 1; }
+for shot in "$ART/01-typed.png" "$ART/03-finished.png"; do
+    [ "$(btn_red "$shot")" -gt 140 ] || {
+        echo "folder button not enabled in $shot" >&2
+        exit 1; }
+done
+[ "$(btn_red "$ART/02-busy.png")" -lt 100 ] || {
+    echo "folder button not greyed out while busy" >&2
+    exit 1; }
 
 echo "E2E ok — captures in $ART"

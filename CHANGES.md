@@ -3,6 +3,14 @@
 Concise change log. Newest first; a few literal lines per entry.
 Updated on every release (see `AGENTS.md` → Releasing).
 
+## Unreleased
+
+Android: the share-link field is now disabled while a sync runs and
+re-enabled when the run finishes or is cancelled — matching the folder
+button, the desktop editions and the shared "inputs stay on screen,
+greyed out" rule.  Both e2e scripts assert the greyed-out inputs in
+their busy captures.
+
 ## 0.3.0 — 2026-12-17
 
 The release pipeline moved from GitHub Actions to the Jenkins multibranch

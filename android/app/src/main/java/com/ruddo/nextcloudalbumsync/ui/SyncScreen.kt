@@ -28,7 +28,9 @@ import com.ruddo.nextcloudalbumsync.sync.ProgressSnapshot
 
 /**
  * The single sync screen (Material Design 3): share link, destination
- * folder, run controls, live progress and the error log.
+ * folder, run controls, live progress and the error log.  The inputs
+ * (share-link field, folder button) are disabled while a sync runs and
+ * re-enabled when it finishes or is cancelled.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +61,7 @@ fun SyncScreen(
                 placeholder = { Text("https://cloud.example.com/apps/memories/a/…") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !state.busy,
                 isError = state.linkError != null,
                 supportingText = state.linkError?.let { err ->
                     { Text(err, color = MaterialTheme.colorScheme.error) }

@@ -2,7 +2,9 @@
 # Headless end-to-end run of the GTK4 edition: a nested X session (Xephyr
 # when there is a desktop to nest into, otherwise Xvfb), a mock Memories
 # server, and the app driven with xdotool while screenshots land in an
-# artifacts directory.  Exits non-zero when a step fails.
+# artifacts directory; it also asserts the share-link entry and the folder
+# button grey out during the run and come back after.  Exits non-zero when
+# a step fails.
 #
 # Usage: scripts/gtk-e2e.sh [artifacts-dir]     (default /tmp/ncas-e2e)
 #
@@ -57,6 +59,18 @@ wait_for() {  # wait_for <window-name> <tries>
     return 1
 }
 
+# AE between the same crop of two screenshots.  IM7 prints AE as a decimal
+# ("7104.35 (0.009)"); keep the integer part.  `magick compare` exits
+# non-zero when the images differ, and the script runs with pipefail — the
+# `|| true` keeps that out of the pipeline's status.
+cropdiff() {
+    local out
+    out=$(magick compare -metric AE \
+        <(magick "$1" -crop "$3" +repage png:-) \
+        <(magick "$2" -crop "$3" +repage png:-) null: 2>&1 || true)
+    printf '%s\n' "$out" | awk '$1 ~ /^[0-9.]+$/ {printf "%d\n", $1; exit}'
+}
+
 export DISPLAY="$DISP"
 W=$(wait_for "Nextcloud Album Sync" 10)
 
@@ -89,7 +103,8 @@ for delay in 150 300 600; do
     sleep 0.5
 done
 
-# Run the sync; capture the busy and finished states.
+# --- run the sync; capture the idle, busy and finished states ---
+import -window root "$ART/00-idle.png"
 xdotool mousemove 81 186 click 1
 sleep 2
 import -window root "$ART/01-busy.png"
@@ -107,4 +122,25 @@ if grep -q "focus-out" "$ART/app.log"; then
     echo "Gtk-WARNING focus-out in app.log (refresh loop stole focus)" >&2
     exit 1
 fi
+
+# --- inputs greyed out while the sync runs, re-enabled after ---
+# The busy capture must differ from idle in the share-link entry and the
+# folder button (disabled rendering); the finished capture must show them
+# enabled again.  Measured disabled difference: ~640 changed pixels in the
+# entry, ~310 in the button; thresholds keep a wide margin and stay above
+# the caret noise.  The entry's re-enable check is idle-vs-finished (both
+# enabled, same text); the button's is busy-vs-finished, because the button
+# still holds keyboard focus (focus ring) in the idle capture — the ring is
+# a capture artefact, not a state difference.
+ENTRY="450x16+34+84"
+FOLDER="124x24+33+129"
+e_busy=$(cropdiff "$ART/00-idle.png" "$ART/01-busy.png" "$ENTRY")
+e_done=$(cropdiff "$ART/00-idle.png" "$ART/02-finished.png" "$ENTRY")
+f_busy=$(cropdiff "$ART/00-idle.png" "$ART/01-busy.png" "$FOLDER")
+f_back=$(cropdiff "$ART/01-busy.png" "$ART/02-finished.png" "$FOLDER")
+[ "${e_busy:-0}" -gt 300 ] || { echo "share-link entry not greyed out while busy (AE $e_busy)" >&2; exit 1; }
+[ "${f_busy:-0}" -gt 60 ] || { echo "folder button not greyed out while busy (AE $f_busy)" >&2; exit 1; }
+[ "${e_done:-999999}" -lt 100 ] || { echo "share-link entry not re-enabled after the run (AE $e_done)" >&2; exit 1; }
+[ "${f_back:-0}" -gt 60 ] || { echo "folder button not re-enabled after the run (AE $f_back)" >&2; exit 1; }
+
 echo "E2E ok — screenshots and logs in $ART"
