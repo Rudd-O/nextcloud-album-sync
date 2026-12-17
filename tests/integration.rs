@@ -237,7 +237,12 @@ fn client(base: &str) -> MemoriesClient {
 }
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
+    // Test targets live under the workspace's target/: the same volume as
+    // the build, always with room for it.  A tmpfs-backed /tmp can hold
+    // less than the engine's 1 GiB low-space headroom, and the guard would
+    // then (correctly) refuse every download.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    let dir = base.join(format!(
         "ncas-it-{}-{}",
         std::process::id(),
         name
@@ -815,4 +820,90 @@ fn remote_file_type_is_exported() {
         name: "x".into(),
         size: 0,
     };
+}
+
+/// A [`FileSystem`] whose free space can be pinned, to drive the engine's
+/// low-space guard.
+struct FullTarget {
+    inner: Arc<dyn FileSystem>,
+    free: Option<u64>,
+}
+
+impl FileSystem for FullTarget {
+    fn describe(&self) -> String {
+        self.inner.describe()
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        self.inner.validate()
+    }
+
+    fn list_files(&self) -> Result<HashMap<String, u64>, String> {
+        self.inner.list_files()
+    }
+
+    fn create<'a>(&'a self, name: &'a str) -> nextcloud_album_sync::storage::CreateFuture<'a> {
+        self.inner.create(name)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        self.inner.rename(from, to)
+    }
+
+    fn remove(&self, name: &str) -> Result<(), String> {
+        self.inner.remove(name)
+    }
+
+    fn free_space(&self) -> Option<u64> {
+        self.free
+    }
+}
+
+#[tokio::test]
+async fn low_space_aborts_before_any_download() {
+    // Two-file album onto a target volume with (almost) no free space.
+    let days = r#"[{"dayid":20240101,"count":2}]"#;
+    let photos = r#"[
+        {"fileid":11,"basename":"a.jpg","size":11,"dayid":20240101,"mimetype":"image/jpeg"},
+        {"fileid":12,"basename":"b.jpg","size":7,"dayid":20240101,"mimetype":"image/jpeg"}
+    ]"#;
+    let mut mock = Mock::new(days, photos);
+    mock.files.insert(11, FileBehavior::Bytes(vec![0u8; 11]));
+    mock.files.insert(12, FileBehavior::Bytes(vec![0u8; 7]));
+    let (base, _server) = spawn_server(mock.clone());
+
+    let target = temp_dir("low-space");
+    let engine = SyncEngine::new(
+        client(&base),
+        Arc::new(FullTarget {
+            inner: native_fs(&target),
+            free: Some(1024),
+        }),
+    );
+    let (_cancel_tx, cancel_rx) = cancel_channel();
+    let progress = Arc::new(SyncProgress::new());
+    let outcome = engine
+        .run(Arc::clone(&progress), cancel_rx)
+        .await
+        .expect("sync should not fail fatally");
+
+    // The guard trips on the first file: nothing downloads and the second
+    // file is not even attempted.
+    assert_eq!(outcome.downloaded_files, 0);
+    assert_eq!(outcome.downloaded_bytes, 0);
+    let snap = progress.snapshot();
+    assert_eq!(snap.phase, Phase::Failed);
+    assert!(
+        snap.errors.iter().any(|e| e == "Low on disk space"),
+        "the trip must be logged verbatim, got: {:?}",
+        snap.errors
+    );
+
+    // Nothing was written and no stream was ever requested.
+    assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+    let requests = mock.requests.lock().unwrap().clone();
+    assert!(
+        !requests.iter().any(|r| r.target.contains("api/stream/")),
+        "no download may start once the guard trips"
+    );
 }

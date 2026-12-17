@@ -107,6 +107,34 @@ class SyncEngineTest {
     }
 
     @Test
+    fun lowSpaceAbortsTheRunAndSkipsTheRest() = runBlocking {
+        route(
+            daysJson,
+            photos(1L to ("a.jpg" to 12L), 2L to ("b.jpg" to 10L)),
+            mapOf(
+                1L to MockResponse().setBody("already-here"),
+                2L to MockResponse().setBody("data-for-b"),
+            ),
+        )
+        val storage = FakeStorage()
+        storage.free = 0L
+
+        val progress = SyncProgress()
+        val outcome = SyncEngine(client(), storage).run(progress)
+
+        // The guard trips on the first file: nothing is downloaded and the
+        // second file is not even attempted.
+        assertEquals(0L, outcome.downloadedFiles)
+        assertEquals(0L, outcome.downloadedBytes)
+        assertEquals(Phase.Failed, progress.snapshot().phase)
+        assertTrue(
+            progress.snapshot().errors.any { it == "Low on disk space" },
+        )
+        assertTrue(storage.files.isEmpty())
+        assertTrue(storage.files.keys.none { it.endsWith(".part") })
+    }
+
+    @Test
     fun downloadErrorIsNonFatal() = runBlocking {
         route(
             daysJson,
@@ -222,6 +250,10 @@ class SyncEngineTest {
 
     /** In-memory [TargetStorage] for the JVM tests. */
     private class FakeStorage(var failList: Boolean = false) : TargetStorage {
+        /** Pinned free space for the low-space guard; null = undeterminable. */
+        var free: Long? = Long.MAX_VALUE
+
+        override fun freeSpace(): Long? = free
         val files = LinkedHashMap<String, ByteArray>()
 
         override suspend fun describe(): String = "fake"

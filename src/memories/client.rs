@@ -34,6 +34,8 @@ pub enum MemoriesError {
     Timeout { secs: u64 },
     /// The operation was cancelled by the user (closing the app).
     Cancelled,
+    /// The target volume is too full for this file (the low-space guard).
+    LowSpace,
 }
 
 impl fmt::Display for MemoriesError {
@@ -53,6 +55,7 @@ impl fmt::Display for MemoriesError {
                 write!(f, "timed out after {secs}s without receiving data")
             }
             MemoriesError::Cancelled => write!(f, "cancelled"),
+            MemoriesError::LowSpace => write!(f, "Low on disk space"),
         }
     }
 }

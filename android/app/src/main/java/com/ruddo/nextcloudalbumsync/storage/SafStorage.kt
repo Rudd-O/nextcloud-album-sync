@@ -2,9 +2,12 @@ package com.ruddo.nextcloudalbumsync.storage
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.OutputStream
 
 /**
@@ -113,6 +116,25 @@ class SafStorage(private val context: Context, private val treeUri: Uri) : Targe
                 throw StorageException("remove failed: ${e.message}", e)
             }
         }
+    }
+
+    @Suppress("DEPRECATION") // getExternalStorageDirectory is still the
+    // canonical /storage/emulated/0; StatFs needs a real path anyway.
+    override fun freeSpace(): Long? {
+        // StatFs needs a real path: derive it from the tree's document id
+        // for the filesystem-backed providers (shared storage and the
+        // media provider).  Anything else reports null and the engine
+        // skips its low-space guard for the run.
+        val docId = DocumentsContract.getTreeDocumentId(treeUri) ?: return null
+        val volume = docId.substringBefore(':', "")
+        val relative = docId.substringAfter(':', "")
+        val base = when (volume) {
+            "primary", "root" -> Environment.getExternalStorageDirectory()
+            else -> File("/storage/$volume").takeIf { it.isDirectory } ?: return null
+        }
+        val dir = if (relative.isEmpty()) base else File(base, relative)
+        if (!dir.isDirectory) return null
+        return StatFs(dir.path).availableBytes
     }
 
     /** Children-document URI of the tree root. */

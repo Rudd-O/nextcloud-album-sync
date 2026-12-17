@@ -164,6 +164,11 @@ The **Synchronize** button stays disabled until both are set.  While the
 sync runs the inputs stay on screen, greyed out, and a **Cancel** button
 appears next to it; everything is editable again when the sync ends.
 
+Before each download the app checks the target folder's free space: a
+transfer that would leave less than 1 GiB of headroom is refused with the
+error `Low on disk space` and no further transfer is attempted, so a sync
+can never fill the device's disk.
+
 The app then lists the album and the target folder and downloads only
 what is missing or whose size changed; run it again later with the same
 link and folder and only the new or changed files come down.  The

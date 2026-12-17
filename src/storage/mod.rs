@@ -53,6 +53,13 @@ pub trait FileSystem: Send + Sync {
     /// Removes the file `name` (temp-file cleanup). A missing file is not
     /// an error.
     fn remove(&self, name: &str) -> Result<(), String>;
+
+    /// Free bytes on the volume holding the target — what this process can
+    /// actually use (`statvfs` available blocks on unix, the caller's
+    /// available bytes from `GetDiskFreeSpaceEx` on Windows).  `None` when
+    /// the volume's free space cannot be determined; the engine then skips
+    /// the low-space guard for the run.
+    fn free_space(&self) -> Option<u64>;
 }
 
 /// Sync targets are shared with the worker thread.

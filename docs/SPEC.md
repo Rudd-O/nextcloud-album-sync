@@ -146,6 +146,16 @@ app should move on).
 Sync *download* errors are not fatal, and they should not interrupt the whole download process,
 but file listing and info gathering requests should be fatal (and logged as per the previous section).
 
+**Low-space guard:** before each download the app evaluates the free space
+of the volume holding the target (`statvfs`'s available blocks on unix,
+`GetDiskFreeSpaceEx`'s available bytes on Windows, `StatFs` on the tree's
+volume on Android).  When the free space is at or below 1 GiB + the file's
+size, that transfer aborts with the error "Low on disk space", no further
+transfer is attempted and the run is marked failed — a sync must never
+fill a device's disk.  When the free space cannot be determined (an
+Android tree whose provider does not map to a real path) the guard is
+inactive for the run and the run logs so.
+
 ## Windows and macOS expectations (egui edition)
 
 * The app is a Rust + egui binary (eframe, glow backend; TLS via

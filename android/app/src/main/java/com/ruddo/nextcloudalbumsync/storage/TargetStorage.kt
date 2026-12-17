@@ -50,4 +50,10 @@ interface TargetStorage {
     /** Removes the file `name` (temp-file cleanup). A missing file is not
      * an error. */
     suspend fun remove(name: String)
+
+    /** Free bytes on the volume holding the target (what the app can
+     * actually use), or `null` when the volume's free space cannot be
+     * determined — the engine then skips the low-space guard for the run.
+     * Mirrors the Rust `FileSystem::free_space`. */
+    fun freeSpace(): Long?
 }

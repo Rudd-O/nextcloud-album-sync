@@ -40,6 +40,9 @@ sealed class MemoriesError(message: String) : Exception(message) {
     class Json(msg: String) : MemoriesError("unexpected server response: $msg")
 
     class Timeout(val secs: Long) : MemoriesError("timed out after ${secs}s without receiving data")
+
+    /** The target volume is too full for this file (the low-space guard). */
+    class LowSpace : MemoriesError("Low on disk space")
 }
 
 /**

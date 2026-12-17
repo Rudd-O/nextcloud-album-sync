@@ -15,6 +15,13 @@ SPEC.md, Developer.md and Android.md moved to `docs/`; references updated
 across the repo, and the moved documents state that their paths are
 relative to the repository root.
 
+Before each download the target volume's free space is checked (all
+editions): a file whose transfer would leave 1 GiB or less of headroom
+aborts with "Low on disk space" and no further download is attempted.
+The desktop measures the volume with `statvfs` / `GetDiskFreeSpaceEx`,
+Android with `StatFs` on the tree's volume; when the free space cannot be
+determined the guard is inactive for the run and the run logs so.
+
 ## 0.3.0 — 2026-12-17
 
 The release pipeline moved from GitHub Actions to the Jenkins multibranch

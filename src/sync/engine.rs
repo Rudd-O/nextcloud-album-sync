@@ -20,6 +20,18 @@ use super::progress::{Phase, SyncProgress};
 /// Number of files downloaded in parallel.
 const DOWNLOAD_CONCURRENCY: usize = 4;
 
+/// Free-space headroom kept above the next file's size: a download that
+/// would leave the target volume with less than this free refuses to
+/// start, so a sync can never fill a device's disk mid-transfer.
+pub const LOW_SPACE_HEADROOM: u64 = 1024 * 1024 * 1024;
+
+/// Whether the low-space guard trips for a file of `size` bytes: the
+/// target volume has at or below the headroom plus the file's size free.
+/// Free space that cannot be determined (`None`) never trips.
+fn low_space(free: Option<u64>, size: u64) -> bool {
+    free.is_some_and(|free| free <= LOW_SPACE_HEADROOM + size)
+}
+
 /// Fatal errors: they stop the whole sync (per spec, listing and info
 /// gathering requests are fatal; download errors are not).
 #[derive(Debug)]
@@ -128,9 +140,19 @@ impl SyncEngine {
         progress.add_done(plan.present_files as u64, plan.present_bytes);
         progress.set_phase(Phase::Downloading);
 
+        // The guard needs the target's free space; say so once when it
+        // cannot be determined (Android trees whose provider does not map
+        // to a real path).
+        if self.fs.free_space().is_none() {
+            progress.log_error(
+                "free space of the target could not be determined; the low-space guard is inactive for this run",
+            );
+        }
+
         // ---- Phase 4: download mismatches ----
         let mut downloaded_files: u64 = 0;
         let mut downloaded_bytes: u64 = 0;
+        let mut hit_low_space = false;
 
         let mut downloads = futures::stream::iter(plan.downloads)
             .map(|planned| {
@@ -160,6 +182,13 @@ impl SyncEngine {
                     // A worker noticed the cancel signal; stop everything.
                     break;
                 }
+                Some((_name, Err(MemoriesError::LowSpace))) => {
+                    // The target volume is too full: stop here — no
+                    // further download is attempted.
+                    progress.log_error(MemoriesError::LowSpace.to_string());
+                    hit_low_space = true;
+                    break;
+                }
                 Some((name, Err(e))) => {
                     // Download errors are not fatal: log and move on.
                     progress.log_error(format!("failed to download '{name}': {e}"));
@@ -175,6 +204,8 @@ impl SyncEngine {
         let cancelled = cancel.is_cancelled();
         progress.set_phase(if cancelled {
             Phase::Cancelled
+        } else if hit_low_space {
+            Phase::Failed
         } else {
             Phase::Finished
         });
@@ -206,6 +237,12 @@ async fn download_one(
 ) -> Result<u64, MemoriesError> {
     if cancel.is_cancelled() {
         return Err(MemoriesError::Cancelled);
+    }
+
+    // Low-space guard: refuse to start a file the target volume cannot
+    // hold with the headroom intact.
+    if low_space(fs.free_space(), planned.remote.size) {
+        return Err(MemoriesError::LowSpace);
     }
 
     let tmp_name = format!(".{}.{}.part", planned.local_name, planned.remote.fileid);
@@ -302,6 +339,17 @@ impl Drop for TempFileGuard {
 mod tests {
     use super::*;
     use crate::storage::NativeFs;
+
+    #[test]
+    fn low_space_guard_trips_at_the_headroom_boundary() {
+        let size = 500;
+        let edge = LOW_SPACE_HEADROOM + size;
+        assert!(!low_space(None, size), "unknown free space never trips");
+        assert!(!low_space(Some(edge + 1), size), "above the edge it passes");
+        assert!(low_space(Some(edge), size), "at the edge it trips");
+        assert!(low_space(Some(edge - 1), size), "below the edge it trips");
+        assert!(low_space(Some(0), 0), "a zero-size file trips at zero free");
+    }
 
     #[test]
     fn temp_guard_removes_file_until_committed() {

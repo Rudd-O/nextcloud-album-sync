@@ -17,6 +17,11 @@ import kotlin.coroutines.coroutineContext
 /** Number of files downloaded in parallel. */
 const val DOWNLOAD_CONCURRENCY = 4
 
+/** Free-space headroom kept above the next file's size (mirrors the Rust
+ * engine): a download that would leave the target volume with less than
+ * this free refuses to start, so a sync can never fill a device's disk. */
+const val LOW_SPACE_HEADROOM = 1024L * 1024L * 1024L
+
 /**
  * Fatal errors: they stop the whole sync (per spec, listing and local
  * scanning are fatal; download errors are not).
@@ -93,13 +98,26 @@ class SyncEngine(private val client: MemoriesClient, private val storage: Target
         progress.addDone(plan.presentFiles.toLong(), plan.presentBytes)
         progress.setPhase(Phase.Downloading)
 
+        // The guard needs the target's free space; say so once when it
+        // cannot be determined (trees whose provider does not map to a
+        // real path).
+        if (storage.freeSpace() == null) {
+            progress.logError(
+                "free space of the target could not be determined; the low-space guard is inactive for this run",
+            )
+        }
+
         // ---- Phase 4: download mismatches (4 at a time) ----
         var downloadedFiles = 0L
         var downloadedBytes = 0L
+        var hitLowSpace = false
         try {
             plan.downloads.asFlow()
                 .flatMapMerge(concurrency = DOWNLOAD_CONCURRENCY) { planned ->
                     flow {
+                        // Once the guard has tripped, later files are not
+                        // attempted at all.
+                        if (hitLowSpace) return@flow
                         val result = try {
                             Result.success(downloadOne(planned, progress))
                         } catch (e: CancellationException) {
@@ -117,10 +135,17 @@ class SyncEngine(private val client: MemoriesClient, private val storage: Target
                         downloadedBytes += bytes
                         progress.addDone(1, bytes)
                     }.onFailure { e ->
-                        // Download errors are not fatal: log and move on.
-                        progress.logError(
-                            "failed to download '${planned.remote.name}': ${e.message}",
-                        )
+                        if (e is MemoriesError.LowSpace) {
+                            // The target volume is too full: stop here —
+                            // no further download is attempted.
+                            progress.logError("Low on disk space")
+                            hitLowSpace = true
+                        } else {
+                            // Download errors are not fatal: log and move on.
+                            progress.logError(
+                                "failed to download '${planned.remote.name}': ${e.message}",
+                            )
+                        }
                     }
                 }
         } catch (e: CancellationException) {
@@ -128,7 +153,7 @@ class SyncEngine(private val client: MemoriesClient, private val storage: Target
             throw e
         }
 
-        progress.setPhase(Phase.Finished)
+        progress.setPhase(if (hitLowSpace) Phase.Failed else Phase.Finished)
         Outcome(downloadedFiles, downloadedBytes, progress.errorCount())
     }
 
@@ -146,6 +171,13 @@ class SyncEngine(private val client: MemoriesClient, private val storage: Target
      */
     private suspend fun downloadOne(planned: PlannedFile, progress: SyncProgress): Long {
         coroutineContext.ensureActive()
+        // Low-space guard: refuse to start a file the target volume
+        // cannot hold with the headroom intact.
+        storage.freeSpace()?.let { free ->
+            if (free <= LOW_SPACE_HEADROOM + planned.remote.size) {
+                throw MemoriesError.LowSpace()
+            }
+        }
         val tmpName = ".${planned.localName}.${planned.remote.fileid}.part"
         val guard = progress.guardInflight()
         var committed = false

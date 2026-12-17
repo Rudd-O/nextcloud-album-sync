@@ -47,6 +47,15 @@ rfd = "0.18.0"
 # mainstream desktop is >= 4.10.
 gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
 
+# statvfs: the free space of the target volume (the low-space guard).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# GetDiskFreeSpaceExW: the free space of the target volume (the low-space
+# guard) on Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+
 [profile.release]
 opt-level = "z"
 lto = true
