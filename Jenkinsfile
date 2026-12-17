@@ -8,10 +8,11 @@
 // from the Jenkins secret store — build+test and sign are separate stages
 // (the dist travels by stash between them), and the signing step is the
 // only one that ever sees the key, on the node that has the Android SDK,
-// so no node installs anything extra.  Master then creates the draft
-// release with the CHANGES.md notes (only after a successful build) and
-// publishes once all assets are uploaded, so a failed build leaves
-// nothing behind.  See AGENTS.md -> Releasing.
+// so no node installs anything extra.  Master then lands the tag on GitHub
+// (the tag carries its commit; the tag push only happens after a successful
+// build), creates the draft release with the CHANGES.md notes anchored to
+// it, and publishes once all assets are uploaded — a failed build leaves
+// GitHub untouched.  See AGENTS.md -> Releasing.
 //
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
@@ -171,6 +172,14 @@ pipeline {
 						sh '''
 							set -eu
 							TAG="$RELEASE_TAG"
+							# Land the tag on GitHub before drafting: the release
+							# anchors to the tag, and the tag needs its commit on
+							# GitHub — pushing the tag carries the commit along.
+							# (origin/master catches up on the next normal push;
+							# the release commit is reachable via the tag
+							# meanwhile.)  Re-runs are up-to-date-safe.
+							git push "https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git" \
+								"refs/tags/$TAG:refs/tags/$TAG"
 							awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
 								CHANGES.md > notes.md || true
 							[ -s notes.md ] || echo "Release ${TAG}." > notes.md

@@ -9,8 +9,9 @@ The release pipeline moved from GitHub Actions to the Jenkins multibranch
 job in the `Jenkinsfile`: the `rust && android` agent builds the editions
 (Android aligned but unsigned) and signs the APK with the keystore from
 the Jenkins secret store (the signing step is the only one that ever sees
-it); master then creates the draft release with the change-log notes and
-publishes once all assets are uploaded.
+it); master then lands the tag on GitHub (the tag carries its commit, so a
+failed build leaves GitHub untouched), creates the draft release with the
+change-log notes anchored to it and publishes once all assets are uploaded.
 `.github/workflows/release.yml` is gone; the test workflows stay.
 `scripts/build-android.sh` gained `ANDROID_UNSIGNED=1`, and
 `scripts/setup-android.sh` honours `ANDROID_HOME`; the Jenkins pipeline
