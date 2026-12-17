@@ -124,8 +124,25 @@ grant_folder() {
     tap 870 274 2            # CREATE NEW FOLDER
     wait_ui_stable || return 1
     bs 'DISPLAY=:0 setxkbmap us'
-    bs "DISPLAY=:0 xdotool type --delay 20 $1"
-    sleep 0.5
+    tap 512 175 1            # the dialog's name field, for Android focus
+    bs "DISPLAY=:0 xdotool windowfocus $W"
+    # Type the name and verify it landed: an empty name makes OK answer
+    # "You need to add a folder name", and a cold boot left the field
+    # unfocused once.  The filled field's text trims wide, the empty one's
+    # cursor to a sliver; a mistype is cleared and typed again.
+    named=0
+    for _ in 1 2 3; do
+        bs "DISPLAY=:0 xdotool type --delay 20 $1"
+        sleep 0.7
+        shot "$ART/.name.png"
+        w=$(magick "$ART/.name.png" -crop 440x36+290+156 +repage -colorspace Gray \
+            -threshold 45% -trim -format '%w' info: 2>/dev/null || echo 0)
+        [ "${w:-0}" -gt 60 ] && { named=1; break; }
+        bs "DISPLAY=:0 xdotool key --delay 20 ctrl+a Delete"
+        sleep 0.3
+    done
+    [ "$named" -eq 1 ] || {
+        echo "folder name never landed in the picker dialog" >&2; return 1; }
     tap 722 252 2            # OK in the New folder dialog
     wait_ui_stable || return 1
     tap 512 684 2            # USE THIS FOLDER
@@ -155,10 +172,29 @@ cleanup() {
 }
 
 # --- preflight: session, wlroots window ---
+# Start the session when it is down, the documented way (docs/Android.md ->
+# Starting and stopping the Android session): the launcher lives for the
+# whole session, so it goes out detached, and the wlroots window it waits
+# for is what the rest of the suite taps.
+if ! bs 'waydroid status' | grep -q RUNNING; then
+    bs 'test -x /opt/bin/sway-waydroid.sh' || {
+        echo "no Waydroid session on $VM and no /opt/bin/sway-waydroid.sh" >&2
+        exit 1; }
+    bs 'nohup /opt/bin/sway-waydroid.sh >/tmp/sway-waydroid.log 2>&1 </dev/null & echo started'
+    for _ in $(seq 1 45); do
+        bs 'waydroid status' | grep -q RUNNING && break
+        sleep 2
+    done
+fi
 bs 'waydroid status' | grep -q RUNNING || {
     echo "no Waydroid session on $VM — start one first (docs/Android.md)" >&2; exit 1; }
-W=$(bs 'DISPLAY=:0 xwininfo -root -tree 2>/dev/null' \
-    | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "wlroots.*/\1/p' | head -1)
+W=""
+for _ in $(seq 1 30); do
+    W=$(bs 'DISPLAY=:0 xwininfo -root -tree 2>/dev/null' \
+        | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "wlroots.*/\1/p' | head -1)
+    [ -n "$W" ] && break
+    sleep 2
+done
 [ -n "$W" ] || { echo "no wlroots window on $VM" >&2; exit 1; }
 trap cleanup EXIT
 # Wait for the Android desktop (or panel) to be really on screen before
@@ -361,7 +397,15 @@ cp "$ART/poll.png" "$ART/03-finished.png"
 # the server; streams then prove the download.  A run against an unchanged
 # target folder is an incremental no-op ("Album is up to date") without
 # streams — a success, not a failure (empty the folder to force downloads).
-mocklog=$(bs 'cat /tmp/ncas-e2e-mock.log 2>/dev/null' || true)
+# A single transient bombshell blip here would report "never fetched the
+# listing" with an empty log; retry until the log arrives (it is never
+# legitimately empty at this point — the reachability curl wrote to it).
+mocklog=""
+for _ in 1 2 3; do
+    mocklog=$(bs 'cat /tmp/ncas-e2e-mock.log 2>/dev/null' || true)
+    [ -n "$mocklog" ] && break
+    sleep 1
+done
 case "$mocklog" in
     *"/api/days?nopreload"*) ;;
     *)  echo "the app never fetched the album listing; mock log:" >&2

@@ -33,7 +33,7 @@ stream request, so hung channels and stale screens fail loudly.  It now
 drives a fresh install and the system picker as well: wipe the app's
 data, create and grant a new folder through the picker, sync, then
 change folder through the picker again, re-sync and check both folders
-on disk.
+on disk.  It starts the Waydroid session itself when it is down.
 
 ## 0.3.0 — 2026-12-17
 

@@ -219,13 +219,16 @@ mock log proves the download — a hung listing also looks "settled", so
 settling alone proves nothing).  The busy capture is also probed for the
 disabled inputs — the share-link field's text brightness and the folder
 button's pill colour — and the finished one for their re-enabling.
-The VM needs a running Waydroid session and one firewall rule for the
+The VM needs Waydroid and one firewall rule for the
 mock's port — container traffic to VM-local services is dropped outside
-ports 53/67 (see *Networking*).  The script adds that rule itself when
-missing, which needs passwordless sudo on the VM; without sudo the rule
-is assumed in place by hand: `sudo nft add rule ip qubes waydroid-input
-iifname "waydroid0" tcp dport <port> accept` — ephemeral until a reboot
-or service restart.  The disk oracle reads the tree where it physically
+ports 53/67 (see *Networking*).  The script starts the session itself
+when it is down (detached `/opt/bin/sway-waydroid.sh`, per *Starting and
+stopping the Android session*) and waits for the wlroots window; a VM
+without that launcher needs its session started by hand.  The firewall
+rule is added by the script itself when missing, which needs passwordless
+sudo on the VM; without sudo the rule is assumed in place by hand:
+`sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp
+dport <port> accept` — ephemeral until a reboot or service restart.  The disk oracle reads the tree where it physically
 lives, `~/.local/share/waydroid/data/media/0/<folder>` on the VM (the
 container's `/data` is rbind-mounted from there), owned by Android uids,
 so that check needs passwordless sudo.  `E2E_PORT` and
