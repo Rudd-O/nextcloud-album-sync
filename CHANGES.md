@@ -5,6 +5,13 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+All editions: the transfer rate and ETA sit on one wrapping status line
+with the synced file/byte counts during a download (the redundant "files
+to go" count is gone; the egui bar shows only the percentage). The GTK
+front-end polls the session like the egui one — its rate and per-run
+download count were missing. New `scripts/gtk-e2e.sh` runs the whole GTK
+flow headlessly (nested X, mock server, xdotool drive, assertions).
+
 Desktop: three UI-state fixes — a fresh session no longer reports busy
 (every control was greyed out and unclickable at startup), Cancel ends the
 run immediately even while the album listing is hung (previously the run

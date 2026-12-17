@@ -56,7 +56,6 @@ struct Widgets {
     progress_box: Box,
     progress: ProgressBar,
     counts_label: Label,
-    rate_label: Label,
     status_label: Label,
     reminder_label: Label,
     errors_header: Label,
@@ -163,9 +162,6 @@ fn build_ui(app: &Application) {
     counts_label.set_wrap(true);
     counts_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     counts_label.set_xalign(0.0);
-    let rate_label = Label::new(Some(""));
-    rate_label.add_css_class("dim");
-    rate_label.set_halign(gtk::Align::Start);
     let status_label = Label::new(Some(""));
     status_label.set_wrap(true);
     status_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
@@ -181,7 +177,6 @@ fn build_ui(app: &Application) {
 
     progress_box.append(&progress);
     progress_box.append(&counts_label);
-    progress_box.append(&rate_label);
     progress_box.append(&status_label);
     progress_box.append(&reminder_label);
 
@@ -226,7 +221,6 @@ fn build_ui(app: &Application) {
         progress_box: progress_box.clone(),
         progress: progress.clone(),
         counts_label: counts_label.clone(),
-        rate_label: rate_label.clone(),
         status_label: status_label.clone(),
         reminder_label: reminder_label.clone(),
         errors_header: errors_header.clone(),
@@ -239,7 +233,11 @@ fn build_ui(app: &Application) {
         let session = Rc::clone(&session);
         let widgets = Rc::clone(&widgets);
         move || {
-            let session = session.borrow();
+            // Poll first: this drains the worker's final outcome and samples
+            // the transfer rate — without it the rate stays 0 and the
+            // finished message lacks the per-run download count.
+            let mut session = session.borrow_mut();
+            session.poll();
             let snap = session.snapshot();
             let busy = session.busy();
             let started = session.started();
@@ -269,20 +267,15 @@ fn build_ui(app: &Application) {
                 session::Phase::Listing => -1.0, // pulse mode
                 _ => session::progress_fraction(&snap).clamp(0.0, 1.0) as f64,
             });
-            let counts = match snap.phase {
-                session::Phase::Listing => "Listing album files…".to_string(),
-                _ => session::downloading_label(&snap),
+            // One status line: the counts, plus rate and ETA while
+            // downloading (the shared `status_line`); the label wraps when
+            // the window is narrow.
+            let counts = if snap.phase == session::Phase::Listing {
+                "Listing album files…".to_string()
+            } else {
+                session::status_line(&snap, session.rate())
             };
             widgets.counts_label.set_text(&counts);
-            widgets.rate_label.set_visible(busy);
-            if busy {
-                let rate = session.rate();
-                let mut line = session::fmt_rate(rate);
-                if let Some(eta) = session::eta_secs(&snap, rate).filter(|e| *e > 0.0) {
-                    line += &format!(" · ETA {}", session::fmt_eta(eta));
-                }
-                widgets.rate_label.set_text(&line);
-            }
             widgets.cancel_button.set_visible(busy);
             widgets.reminder_label.set_visible(busy);
             if !busy {

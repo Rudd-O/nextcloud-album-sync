@@ -58,12 +58,14 @@ The screen is one column that never switches pages: the share-link field
 and the target-folder control stay on screen for the whole run — visibly
 disabled, never hidden or replaced — Synchronize itself stays visible,
 disabled and labelled "Synchronizing…", and the progress area appears
-below the controls: a progress bar, the already-done / total file count
-and the already-done / total byte count, the transfer rate and — once a
-positive rate has been measured and bytes remain — an ETA (remaining
-bytes divided by the current rate), e.g.
-`50% · 78.4 MiB/s · ETA 12m30s`. While synchronizing, the UI refreshes
-several times per second so these values stay live.
+below the controls: a progress bar and one wrapping status line carrying
+the already-done / total file count, the already-done / total byte count
+and, while downloading, the transfer rate and — once a positive rate has
+been measured and bytes remain — an ETA (remaining bytes divided by the
+current rate), e.g.
+`2 / 3 file(s) · 1.1 MiB / 1.3 MiB · 331.5 KiB/s · ETA 4s`.
+While synchronizing, the UI refreshes several times per second so these
+values stay live.
 
 The byte count behind the bar counts bytes already present locally *and* bytes
 in flight (received by an unfinished download), so the bar moves continuously
@@ -148,10 +150,10 @@ but file listing and info gathering requests should be fatal (and logged as per 
 * While a sync runs the Synchronize button stays visible, disabled and
   labelled "Synchronizing…", a Cancel button appears next to it and the
   progress area appears below the controls (the shared single-column rule:
-  nothing is hidden or page-swapped).  The bar itself carries the
-  percentage, the smoothed transfer rate (2-second exponential moving
-  average over received bytes) and the ETA.  Errors appear in a
-  scrollable text box below.
+  nothing is hidden or page-swapped).  The bar carries the percentage;
+  the status line below it carries the counts, the smoothed transfer rate
+  (2-second exponential moving average over received bytes) and the ETA,
+  wrapping when too wide.  Errors appear in a scrollable text box below.
 * On finish the bar fills (green) and reports the album totals and the files
   downloaded this run.
 * Cancellation is closing the window: the entry point interrupts the running
@@ -168,8 +170,9 @@ but file listing and info gathering requests should be fatal (and logged as per 
   GTK folder dialog.
 * The target folder is *not* remembered between runs — it is chosen again
   every run, as on the egui editions.
-* Progress: a bar (pulsing while listing) with the file and byte counts,
-  the transfer rate and the ETA as labels below it; errors appear in a
+* Progress: a bar (pulsing while listing) above one wrapping status line
+  carrying the file and byte counts, with the transfer rate and ETA
+  appended to that same line while downloading; errors appear in a
   bounded-height scrollable list below that.
 * While a sync runs the inputs stay on screen, disabled, and a Cancel
   button plus a reminder that exiting interrupts the transfer are shown;

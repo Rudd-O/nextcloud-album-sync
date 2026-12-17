@@ -347,17 +347,16 @@ pub fn progress_fraction(snap: &ProgressSnapshot) -> f32 {
     }
 }
 
-/// The counts label under the bar while downloading.
+/// The counts label under the bar while downloading; the front-ends append
+/// the transfer rate and ETA to the same line while downloading.
 pub fn downloading_label(snap: &ProgressSnapshot) -> String {
-    let remaining = snap.total_files.saturating_sub(snap.done_files);
     let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
     format!(
-        "{} / {} file(s) synced — {} / {} received ({} file(s) to go)",
+        "{} / {} file(s) · {} / {}",
         snap.done_files,
         snap.total_files,
         fmt_bytes(live),
-        fmt_bytes(snap.total_bytes),
-        remaining
+        fmt_bytes(snap.total_bytes)
     )
 }
 
@@ -376,13 +375,17 @@ pub fn fmt_rate(bytes_per_sec: f64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-/// Text drawn inside the progress bar: percentage, transfer rate, and —
-/// once a positive rate has been measured and bytes remain — the ETA.
-pub fn progress_bar_text(fraction: f32, rate: f64, snap: &ProgressSnapshot) -> String {
-    let mut text = format!("{:.0}% · {}", fraction * 100.0, fmt_rate(rate));
-    // A zero ETA (everything already received) is not worth showing.
-    if let Some(eta) = eta_secs(snap, rate).filter(|eta| *eta > 0.0) {
-        text += &format!(" · ETA {}", fmt_eta(eta));
+/// The status line under the progress bar: the counts, then — while
+/// downloading — the transfer rate and, once measurable, the ETA on the
+/// same line. Front-ends wrap it when it is too wide for their column.
+pub fn status_line(snap: &ProgressSnapshot, rate: f64) -> String {
+    let mut text = downloading_label(snap);
+    if snap.phase == Phase::Downloading {
+        text += &format!(" · {}", fmt_rate(rate));
+        // A zero ETA (everything already received) is not worth showing.
+        if let Some(eta) = eta_secs(snap, rate).filter(|eta| *eta > 0.0) {
+            text += &format!(" · ETA {}", fmt_eta(eta));
+        }
     }
     text
 }
@@ -487,7 +490,7 @@ mod tests {
         assert!(label.contains("4 / 10"));
         // Live bytes = done + in-flight.
         assert!(label.contains("500 B / 1000 B"));
-        assert!(label.contains("6 file(s) to go"));
+        assert!(!label.contains("to go"), "the to-go count was dropped");
     }
 
     #[test]

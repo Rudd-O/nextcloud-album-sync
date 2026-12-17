@@ -156,9 +156,10 @@ the sync ends.
 The app then lists the album and the target folder by name + size and
 downloads — from byte 0, no resume — only what is missing or whose size
 changed.  A progress bar shows the files synced and the bytes done out of
-the album totals; the desktop bar also carries the percentage, a smoothed
-transfer rate and an ETA (e.g. `34% · 78.4 MiB/s · ETA 4m10s`), the
-Android screen shows them as labels below the bar.  The bar keeps moving
+the album totals; on every edition the transfer rate and an ETA sit on
+one wrapping status line with those counts (e.g. `2 / 3 file(s) ·
+1.1 MiB / 1.3 MiB · 331.5 KiB/s · ETA 4m10s`), and the desktop
+bar also carries the percentage.  The bar keeps moving
 even during one big video, because it tracks in-flight bytes, not just
 completed files.  A single failed download never interrupts the rest of
 the sync: non-fatal errors are logged into a list that only appears when

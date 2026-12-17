@@ -288,6 +288,23 @@ hit so far:
 * Read the app's stderr as evidence too: a `Gtk-WARNING` about a missing
   focus-out event on a text widget means the refresh loop made a focused
   widget insensitive — a real UI bug, not noise.
+* `env -u DBUS_SESSION_BUS_ADDRESS` alone does *not* keep the app off the
+  developer session's bus: GIO falls back to `$XDG_RUNTIME_DIR/bus`. Point
+  `XDG_RUNTIME_DIR` at an empty directory as well
+  (`XDG_RUNTIME_DIR=/tmp/.../rt`), or the folder dialog goes to the portal
+  and pops up on the real desktop.
+* The in-session folder chooser commits its location entry on Return: type
+  the target path, press Return, and the dialog closes with the folder
+  adopted.
+* End-to-end runs offline: a small Python mock of the Memories public API
+  (`/api/days` → `/api/days/<ids>` → `/api/stream/<fileid>`, downloads
+  throttled so progress is visible) makes a complete sync runnable; the
+  share link may use plain `http://` against it.
+  `scripts/gtk-e2e.sh [dir]` automates exactly this flow: nested X
+  session (Xephyr when there is a desktop to nest into, else Xvfb), the
+  mock server, an xdotool-driven run (type link → pick folder →
+  synchronize), screenshots in the artifacts dir and assertions on the
+  downloaded files and the app log; it exits non-zero on any failure.
 
 ## On-device testing
 

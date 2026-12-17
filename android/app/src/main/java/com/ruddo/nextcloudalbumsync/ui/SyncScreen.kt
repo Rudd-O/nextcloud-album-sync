@@ -179,19 +179,14 @@ private fun ProgressSection(state: UiState, snap: ProgressSnapshot) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         val body = MaterialTheme.typography.bodyMedium
-        if (snap.phase == Phase.Listing) {
-            Text("Listing album files…", style = body)
+        // One status line — counts, plus rate and ETA while downloading —
+        // in the same format as the desktop editions; Text wraps when wide.
+        val status = if (snap.phase == Phase.Listing) {
+            "Listing album files…"
         } else {
-            Text("${snap.doneFiles} of ${snap.totalFiles} files", style = body)
-            Text("${Format.bytes(live)} of ${Format.bytes(total)}", style = body)
+            Format.statusLine(snap, state.rateBps, state.etaSeconds)
         }
-        if (state.busy) {
-            val rateEta = buildString {
-                append("${Format.bytes(state.rateBps.toLong())}/s")
-                state.etaSeconds?.let { append(" · ${Format.duration(it)} left") }
-            }
-            Text(rateEta, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(status, style = body)
         when (snap.phase) {
             Phase.Finished -> {
                 val o = state.outcome

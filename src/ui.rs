@@ -189,22 +189,22 @@ impl SyncApp {
 
         match snap.phase {
             Phase::Listing => {
-                ui.label("Listing album files…");
+                ui.add(egui::Label::new("Listing album files…").wrap());
                 ui.add(egui::ProgressBar::new(0.0).animate(true).show_percentage());
             }
             Phase::Downloading => {
                 let fraction = session::progress_fraction(&snap);
-                // Percentage, transfer rate and ETA inside the bar.
+                // Percentage inside the bar; rate and ETA sit on the
+                // status line below (shared with the other editions).
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .animate(fraction < 1.0)
-                        .text(session::progress_bar_text(
-                            fraction,
-                            self.session.rate(),
-                            &snap,
-                        )),
+                        .text(format!("{:.0}%", fraction * 100.0)),
                 );
-                ui.label(session::downloading_label(&snap));
+                ui.add(
+                    egui::Label::new(session::status_line(&snap, self.session.rate()))
+                        .wrap(),
+                );
             }
             Phase::Finished => {
                 // 100% and clearly finished: no animation.
@@ -228,7 +228,7 @@ impl SyncApp {
                         snap.errors.len()
                     );
                 }
-                ui.label(msg);
+                ui.add(egui::Label::new(msg).wrap());
             }
             Phase::Failed => {
                 let fraction = session::progress_fraction(&snap);
@@ -237,11 +237,11 @@ impl SyncApp {
                         .animate(false)
                         .fill(egui::Color32::from_rgb(220, 60, 50)),
                 );
-                ui.label("Sync failed — see the error log below.");
+                ui.add(egui::Label::new("Sync failed — see the error log below.").wrap());
             }
             Phase::Cancelled => {
                 ui.add(egui::ProgressBar::new(session::progress_fraction(&snap)).animate(false));
-                ui.label("Cancelled");
+                ui.add(egui::Label::new("Cancelled").wrap());
             }
         }
 

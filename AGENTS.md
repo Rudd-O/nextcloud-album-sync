@@ -65,7 +65,8 @@ system CA store (see `Developer.md`).
   `sync/` the ported engine, `ui/` the Compose screen; JVM unit tests
   under `app/src/test/`). The Rust core is desktop-only.
 - `scripts/setup-android.sh`, `scripts/build-android.sh` — the Android
-  SDK setup and the APK build (Gradle + zipalign + apksigner); see
+  SDK setup and the APK build (Gradle + zipalign + apksigner);
+  `scripts/gtk-e2e.sh` — the headless GTK end-to-end run; see
   `Developer.md`.
 
 ## Standards
