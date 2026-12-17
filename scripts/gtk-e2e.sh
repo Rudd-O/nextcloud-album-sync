@@ -37,6 +37,30 @@ DISP=${E2E_DISPLAY:-:1}
 rm -rf "$ART"
 mkdir -p "$RT" "$TARGET"
 
+cleanup() { kill ${APP:-} ${MOCK:-} ${XPROG:-} 2> /dev/null || true; }
+# On failure, ship the artifacts somewhere a developer can read: the agent's
+# workspace is invisible from outside the build, and a failed run's screen
+# and logs are the only evidence of why.  NCAS_E2E_EXFIL is host:dir (scp,
+# what the Jenkins lane sets) or a local dir (for testing).  The trap goes
+# up here so even the earliest failures exfil what exists.
+exfil() {
+    [ "$1" -eq 0 ] && return 0
+    [ -n "${NCAS_E2E_EXFIL:-}" ] || return 0
+    case "$NCAS_E2E_EXFIL" in
+        *:*)
+            local host=${NCAS_E2E_EXFIL%%:*} dir=${NCAS_E2E_EXFIL#*:}
+            ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
+                mkdir -p "$dir" 2>/dev/null || return 0
+            scp -q -o BatchMode=yes -r "$ART" \
+                "$NCAS_E2E_EXFIL/failure-$(date +%s)" 2>/dev/null || true ;;
+        *)
+            mkdir -p "$NCAS_E2E_EXFIL" \
+                && cp -a "$ART" "$NCAS_E2E_EXFIL/failure-$(date +%s)" || true ;;
+    esac
+}
+finish() { local rc=$?; cleanup; exfil "$rc"; exit "$rc"; }
+trap finish EXIT
+
 # The app's low-space guard (1 GiB headroom per download, SPEC) rejects
 # every file on a target volume that cannot afford it: such a volume lists
 # the album fine and downloads nothing, which reads as "MISSING ..." much
@@ -85,8 +109,6 @@ env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" \
     NO_AT_BRIDGE=1 "$BIN" \
     > "$ART/app.log" 2>&1 &
 APP=$!
-cleanup() { kill "$APP" "$MOCK" "$XPROG" 2> /dev/null || true; }
-trap cleanup EXIT
 
 wait_for() {  # wait_for <window-name> <tries>
     local id="" i
@@ -128,6 +150,11 @@ xdotool mousemove 97 130 click 1
 for delay in 150 300 600; do
     D=$(wait_for "Select a Folder" 15)
     xdotool windowfocus "$D"
+    # GTK's "type a path" accelerator: opens and focuses the location entry
+    # whatever the chooser's default focus is (a Fedora agent's chooser left
+    # the entry unfocused, and every typed path went nowhere).
+    xdotool key ctrl+l
+    sleep 0.3
     xdotool key ctrl+a
     xdotool key Delete
     sleep 0.3
@@ -146,7 +173,9 @@ done
 # without this the run walks on to click Synchronize against a modal dialog
 # and fails as an empty target folder much later.
 if xdotool search --name "Select a Folder" | grep -q .; then
-    echo "the folder chooser never accepted $TARGET" >&2
+    import -window root "$ART/chooser-fail.png"
+    echo "the folder chooser never accepted $TARGET" \
+         "(screen kept at $ART/chooser-fail.png)" >&2
     exit 1
 fi
 

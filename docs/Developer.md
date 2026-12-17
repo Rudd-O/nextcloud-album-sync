@@ -331,6 +331,11 @@ and exits non-zero when any step or assertion fails.  Build first
 
 Traps and conventions:
 
+* On a failed run the script ships the whole artifacts dir to
+  `NCAS_E2E_EXFIL` (a `host:dir` over scp — the Jenkins lane sets it to a
+  scratch dir on the git host — or a local dir): the agent's workspace is
+  invisible from outside the build, and the screenshots and logs of a
+  failed run are the only evidence of why.
 * The sync target lives under the artifacts dir, and the app's low-space
   guard (1 GiB headroom per download) rejects every download on a target
   volume that cannot afford it: the script refuses up front, with the

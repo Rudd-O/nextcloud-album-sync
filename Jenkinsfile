@@ -262,6 +262,7 @@ pipeline {
 										env -u DISPLAY \
 										NCAS_GTK_E2E_BIN="$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
 										E2E_DISPLAY=":$((BUILD_NUMBER % 90 + 10))" \
+										NCAS_E2E_EXFIL="jenkins.castle:/home/user/ncas-e2e-failures" \
 										scripts/gtk-e2e.sh "$WORKSPACE/e2e-gtk"
 									'''
 								}
