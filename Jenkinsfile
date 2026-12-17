@@ -3,7 +3,13 @@
 
 // Build, test and sign every push on the 'rust && android' agent; on a
 // version tag (v<major>.<minor>.<micro>) additionally cut the GitHub
-// release: the agent builds the three editions (Android aligned-but-
+// release.  Release-ness comes from the job's BRANCH_NAME — the
+// multibranch job for a discovered tag is named <job>/<tag> and its
+// BRANCH_NAME is the tag — never from repo state (a master build sees
+// the very same tag on its HEAD).  The agent-side stages serialize on
+// the build-${NODE_NAME} lock, so the master and tag jobs of one push
+// cannot saturate the agent together.  The agent builds the three
+// editions (Android aligned-but-
 // unsigned, via ANDROID_UNSIGNED=1), then signs the APK with the keystore
 // from the Jenkins secret store — build+test and sign are separate stages
 // (the dist travels by stash between them), and the signing step is the
@@ -68,10 +74,15 @@ pipeline {
 					userRemoteConfigs: scm.userRemoteConfigs,
 				])
 				script {
-					env.RELEASE_TAG = sh(
-						returnStdout: true,
-						script: 'git tag --points-at HEAD 2>/dev/null | head -1'
-					).trim()
+					// Release-ness is Jenkins metadata, not repo state: the
+					// multibranch job for a discovered tag is named
+					// <job>/<tag> and BRANCH_NAME is the tag name; the master
+					// job's BRANCH_NAME is "master", so the release-only
+					// stages are unreachable there.  (Verified on the
+					// pipeline-test harness: a tag push gives
+					// BRANCH_NAME=vX.Y.Z, a branch push the branch name.)
+					def ref = env.BRANCH_NAME ?: ''
+					env.RELEASE_TAG = (ref ==~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) ? ref : ''
 					env.CRATE_VERSION = sh(
 						returnStdout: true,
 						script: '''sed -n 's/^version[[:space:]]*=[[:space:]]*"\\([^"]*\\)"/\\1/p' Cargo.toml | head -1'''
@@ -89,9 +100,10 @@ pipeline {
 			}
 			steps {
 				script {
-					if (env.RELEASE_TAG !=~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) {
-						error "'${env.RELEASE_TAG}' is not a version tag (v<major>.<minor>.<micro> expected)"
-					}
+					// The version-pattern gate lives in the Checkout stage's
+					// assignment (RELEASE_TAG is only ever a vX.Y.Z
+					// BRANCH_NAME); what remains is the match against the
+					// crate version.
 					if (env.RELEASE_TAG.minus('v') != env.CRATE_VERSION) {
 						error "tag ${env.RELEASE_TAG} does not match the crate version (${env.CRATE_VERSION})"
 					}
@@ -110,83 +122,102 @@ pipeline {
 			stages {
 				stage('Provision toolchain') {
 					steps {
-						unstash 'source'
-						script {
-							funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
-							                  'java-25-openjdk-devel', 'clippy',
-							                  'rust-std-static-x86_64-pc-windows-gnu'])
+						// The agent-side stages serialize on the node lock:
+						// the master and tag jobs of one push must not run
+						// heavy steps on the agent at the same time.
+						lock(resource: "build-${env.NODE_NAME}") {
+							unstash 'source'
+							script {
+								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
+								                  'java-25-openjdk-devel', 'clippy',
+								                  'rust-std-static-x86_64-pc-windows-gnu'])
+							}
+							sh '''
+								# The agent provisions the SDK into ~/.local/android-sdk
+								# (idempotent, and outside the workspace so the clean
+								# checkout between builds does not wipe it); the master
+								# installs nothing at all.
+								./scripts/setup-android.sh
+								BT=""
+								for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+									[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+								done
+								[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+								rm -rf dist
+								# The windows target's std comes from the
+								# rust-std-static-x86_64-pc-windows-gnu RPM (same
+								# version line as the rust/cargo/clippy RPMs).
+							'''
 						}
-						sh '''
-							# The agent provisions the SDK into ~/.local/android-sdk
-							# (idempotent, and outside the workspace so the clean
-							# checkout between builds does not wipe it); the master
-							# installs nothing at all.
-							./scripts/setup-android.sh
-							BT=""
-							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
-							done
-							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-							rm -rf dist
-							# The windows target's std comes from the
-							# rust-std-static-x86_64-pc-windows-gnu RPM (same
-							# version line as the rust/cargo/clippy RPMs).
-						'''
 					}
 				}
 				stage('Cargo test') {
 					steps {
-						sh 'cargo test'
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh 'cargo test'
+						}
 					}
 				}
 				stage('Clippy') {
 					steps {
-						sh '''
-							cargo clippy --all-targets
-							cargo clippy --target x86_64-pc-windows-gnu --all-targets
-						'''
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh '''
+								cargo clippy --all-targets
+								cargo clippy --target x86_64-pc-windows-gnu --all-targets
+							'''
+						}
 					}
 				}
 				stage('Gradle tests') {
 					steps {
-						sh '''
-							# AGP finds the SDK through the stage-level
-							# ANDROID_HOME (or local.properties).
-							export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-							(cd android && ./gradlew testDebugUnitTest --console=plain)
-						'''
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh '''
+								# AGP finds the SDK through the stage-level
+								# ANDROID_HOME (or local.properties).
+								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+								(cd android && ./gradlew testDebugUnitTest --console=plain)
+							'''
+						}
 					}
 				}
 				stage('Build linux') {
 					steps {
-						sh '''
-							cargo build --release
-							mkdir -p dist
-							cp target/release/nextcloud-album-sync \
-								"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-						'''
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh '''
+								cargo build --release
+								mkdir -p dist
+								cp target/release/nextcloud-album-sync \
+									"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+							'''
+						}
 					}
 				}
 				stage('Build windows') {
 					steps {
-						sh '''
-							cargo build --release --target x86_64-pc-windows-gnu
-							cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
-								"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-						'''
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh '''
+								cargo build --release --target x86_64-pc-windows-gnu
+								cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
+									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+							'''
+						}
 					}
 				}
 				stage('Build android (unsigned)') {
 					steps {
-						sh '''
-							ANDROID_UNSIGNED=1 ./scripts/build-android.sh
-						'''
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh '''
+								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+							'''
+						}
 					}
 				}
 				stage('Collect artifacts') {
 					steps {
-						sh 'file dist/*'
-						stash includes: 'dist/*', name: 'dist'
+						lock(resource: "build-${env.NODE_NAME}") {
+							sh 'file dist/*'
+							stash includes: 'dist/*', name: 'dist'
+						}
 					}
 				}
 			}
@@ -206,7 +237,9 @@ pipeline {
 							git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
 						fi
 						if [ -n "${RELEASE_TAG:-}" ]; then
-							git push "$URL" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+							# SHA form: the tag job's checkout need not carry
+							# a local refs/tags ref.
+							git push "$URL" "$(git rev-parse HEAD):refs/tags/${RELEASE_TAG}"
 						fi
 					'''
 				}
@@ -225,33 +258,39 @@ pipeline {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
 			}
 			steps {
-				// The sign stage may land on a different executor than the
-				// build one; bring the source along too, so the provisioning
-				// script and the dist layout exist wherever this runs.
-				unstash 'source'
-				unstash 'dist'
-				withCredentials([
-					file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
-					string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
-				]) {
-					sh '''
-						# Same agent-side provisioning as the build stage (the
-						# sign stage may land on a different executor).
-						./scripts/setup-android.sh
-						BT=""
-						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
-						done
-						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-						APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
-						UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
-						"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
-							--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
-						"$BT/apksigner" verify "$APK"
-						rm -f "$UNSIGNED"
-					'''
+				// The node lock serializes this against the build job's
+				// agent-side stages (the sign stage may land on a different
+				// executor than the build one).
+				lock(resource: "build-${env.NODE_NAME}") {
+					// The sign stage may land on a different executor than
+					// the build one; bring the source along too, so the
+					// provisioning script and the dist layout exist wherever
+					// this runs.
+					unstash 'source'
+					unstash 'dist'
+					withCredentials([
+						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
+						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
+					]) {
+						sh '''
+							# Same agent-side provisioning as the build stage (the
+							# sign stage may land on a different executor).
+							./scripts/setup-android.sh
+							BT=""
+							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+							done
+							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
+							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
+							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
+								--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
+							"$BT/apksigner" verify "$APK"
+							rm -f "$UNSIGNED"
+						'''
+					}
+					stash includes: 'dist/*', name: 'dist'
 				}
-				stash includes: 'dist/*', name: 'dist'
 			}
 		}
 		// The draft exists only from here on: a build that fails must not
