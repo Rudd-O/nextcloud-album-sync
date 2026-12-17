@@ -162,8 +162,12 @@ pipeline {
 		}
 		// Signing as its own stage: the keystore secrets exist only here,
 		// and the signed dist travels by stash in case this stage lands on
-		// a different executor of the same label.
+		// a different executor of the same label.  Only release builds sign
+		// — a plain branch build has no release to feed.
 		stage('Sign the APK') {
+			when {
+				expression { return env.RELEASE_TAG != '' }
+			}
 			agent { label 'rust && android' }
 			steps {
 				dir('src') {
