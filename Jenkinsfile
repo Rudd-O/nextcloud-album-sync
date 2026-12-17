@@ -308,8 +308,8 @@ pipeline {
 				stage('Collect artifacts') {
 					steps {
 						sh 'file dist/*'
-						# dist-staging (the unsigned APK) travels to the Sign
-						# stage, which may land on a different executor.
+						// dist-staging (the unsigned APK) travels to the Sign
+						// stage, which may land on a different executor.
 						stash includes: 'dist/*,dist-staging/*', name: 'dist'
 					}
 				}
