@@ -320,14 +320,23 @@ and exits non-zero when any step or assertion fails.  Build first
 * a nested X session: Xephyr into the running desktop's `DISPLAY` when
   there is one to nest into — a human can watch the run — Xvfb otherwise;
   CI clears `DISPLAY` for the step so the lane is always Xvfb;
-* `scripts/mock-memories.py` on a local port (the share link may use
-  plain `http://` against it);
-* the app off every session bus (empty `XDG_RUNTIME_DIR`, no
-  `DBUS_SESSION_BUS_ADDRESS`, so the folder dialog stays in-session);
-* an xdotool-driven run: type the link, pick the target folder in the
-  in-session chooser, tap Synchronize;
-* the `00-idle`, `01-busy` and `02-finished` captures plus assertions on
-  the downloaded files, the app log and the captures.
+* a private D-Bus session (`dbus-run-session`) with an AT-SPI registry
+  started by hand inside it: app, portal and driver share one bus, and
+  the run stays off the developer's real session;
+* `scripts/mock-memories.py` on a local port with a wider chunk delay
+  (the share link may use plain `http://` against it), so the busy
+  capture sees the run in flight;
+* the app off every other session bus (empty `XDG_RUNTIME_DIR`), driven
+  through its AT-SPI accessible tree by `scripts/gtk-e2e-driver.py`:
+  widgets by role and name, the share link set exactly and read back,
+  buttons invoked, disabled/enabled read as the SENSITIVE state — no
+  synthetic keystrokes into fields, no click coordinates;
+* the folder picked in the system chooser: through the portal's location
+  entry when the portal serves the dialog, and through GTK's Ctrl+L path
+  entry (one synthetic shortcut key, a real XTEST event) when the app's
+  own dialog is what opens;
+* the `00-idle`, `01-busy` and `02-finished` captures as human evidence,
+  plus assertions on the downloaded files, the app log and the mock log.
 
 Traps and conventions:
 
@@ -345,19 +354,15 @@ Traps and conventions:
 * Xephyr nests into an existing X server, so it needs a desktop session to
   nest into (`DISPLAY` set); on a bare console the script falls back to
   Xvfb.
-* Xephyr runs without a window manager, so the app window lands at the
-  screen origin deterministically; the click coordinates assume the
-  default 520x400 window — re-measure them from a capture when the layout
-  changes.
-* The capture assertions are pixel comparisons (`magick compare -metric
-  AE` on crops).  `magick compare` exits non-zero when the images
-  *differ*: under the script's `set -euo pipefail` an unguarded compare
-  kills the run silently — empty log, captures up to the assertion,
-  nothing after.  Guard it with `|| true`.
-* A widget the script clicked keeps keyboard focus in later captures and
-  the theme draws a focus ring on it: compare a state change across
-  captures that cannot differ in focus (busy vs finished), never idle vs
-  finished for a clicked widget.
+* The folder chooser has two shapes: the portal's backend exposes a
+  'file chooser' whose path entry lives under a 'Location Layer'; when
+  the portal's gtk backend fails to start — it does in a headless agent —
+  the app falls back to its own dialog, a 'dialog' whose path entry only
+  exists after Ctrl+L.  The driver matches both shapes and uses the one
+  synthetic key (the shortcut) for the fallback.
+* State assertions are AT-SPI queries (SENSITIVE, Text, Action), not
+  pixel comparisons: theme- and metrics-independent.  The captures remain
+  as human evidence; `magick compare` is gone with the pixel oracles.
 * Exit codes are not the evidence — read the idle/busy/finished captures.
   And read the script's own status without a pipe (`script > log 2>&1;
   echo $?`): `script | tail` reports the tail's status, not the script's.

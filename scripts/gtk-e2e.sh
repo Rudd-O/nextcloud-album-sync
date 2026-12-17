@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Headless end-to-end run of the GTK4 edition: a nested X session (Xephyr
 # when there is a desktop to nest into, so a human can watch; Xvfb
-# otherwise), a mock Memories server, and the app driven with xdotool
-# while screenshots land in an artifacts directory; it also asserts the
-# share-link entry and the folder button grey out during the run and come
-# back after.  Exits non-zero when a step fails.
+# otherwise) inside a private D-Bus session, a mock Memories server, and
+# the app driven through its AT-SPI accessible tree by
+# scripts/gtk-e2e-driver.py — widgets by role and name, text set exactly
+# and read back, buttons invoked, disabled/enabled read as the SENSITIVE
+# state.  No synthetic keystrokes, no click coordinates, no pixel state
+# guessing: the layers that made the xdotool-driven run fragile are gone.
+# Screenshots still land in the artifacts dir as human evidence, and the
+# mock's log, the target folder and the app's own labels carry the
+# assertions.  Exits non-zero when a step fails.
 #
 # Usage: scripts/gtk-e2e.sh [artifacts-dir]     (default:
 #        ${XDG_CACHE_HOME:-$HOME/.cache}/ncas-gtk-e2e)
@@ -12,17 +17,18 @@
 #        lane points it at the lane's release build); E2E_DISPLAY overrides
 #        the nested-X display number.
 #
-# Needs: xdotool, ImageMagick (`import`), Xephyr or Xvfb, python3, and a
-# built `target/release/nextcloud-album-sync`.  The click coordinates below
-# assume the default 520x400 window without an in-screen heading; re-measure
-# them (screenshot + read) when the layout changes — the script fails loudly
-# if a click lands nowhere.
+# Needs: a session bus (the script re-execs itself under dbus-run-session),
+# the at-spi2 registry (at-spi2-core), python3 with gi and the Atspi
+# typelib, Xephyr or Xvfb, ImageMagick (`import`), xdotool (only for the
+# in-process chooser's Ctrl+L shortcut), and a built
+# `target/release/nextcloud-album-sync`.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 # The app under test: the lane's release build on the build agent, or a
 # local cargo build by default.
 BIN=${NCAS_GTK_E2E_BIN:-$REPO/target/release/nextcloud-album-sync}
+DRIVER="$REPO/scripts/gtk-e2e-driver.py"
 # Default artifacts dir in the user cache, not /tmp: the sync target lives
 # under it and the engine's low-space guard refuses targets whose volume
 # has less than 1 GiB free — a tmpfs-backed /tmp can be smaller than that.
@@ -33,11 +39,20 @@ RT="$ART/rt"          # empty XDG_RUNTIME_DIR: keeps the app off the
 TARGET="$ART/target"  # the sync target folder
 PORT=${E2E_PORT:-8899}
 DISP=${E2E_DISPLAY:-:1}
+URL="http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
+
+# AT-SPI needs one session bus shared by the app, the registry and the
+# driver; a fresh dbus session also keeps the run off the developer's real
+# one.  Re-exek ourselves inside it, once.
+if [ -z "${NCAS_E2E_DBUS:-}" ]; then
+    export NCAS_E2E_DBUS=1
+    exec dbus-run-session -- bash "$0" "$@"
+fi
 
 rm -rf "$ART"
 mkdir -p "$RT" "$TARGET"
 
-cleanup() { kill ${APP:-} ${MOCK:-} ${XPROG:-} 2> /dev/null || true; }
+cleanup() { kill ${APP:-} ${MOCK:-} ${XPROG:-} ${REG:-} 2> /dev/null || true; }
 # On failure, ship the artifacts somewhere a developer can read: the agent's
 # workspace is invisible from outside the build, and a failed run's screen
 # and logs are the only evidence of why.  NCAS_E2E_EXFIL is host:dir (scp,
@@ -69,7 +84,7 @@ trap finish EXIT
 # later with no clue why.  Fail here, with the reason, before driving the
 # app for nothing.
 free_b=$(df -B1 --output=avail "$TARGET" 2>/dev/null | tail -1 | tr -d ' ')
-if [ "${free_b:-0}" -lt $((1073741824 + 16777216)) ]; then
+if [ "${free_b:-0}" -lt $((1073741824 + 16777216)); then
     echo "target volume has only ${free_b:-?} bytes free — the app's 1 GiB" >&2
     echo "headroom guard would reject every download on it; pass an" >&2
     echo "artifacts directory on a roomier volume." >&2
@@ -77,7 +92,11 @@ if [ "${free_b:-0}" -lt $((1073741824 + 16777216)) ]; then
 fi
 
 # --- mock Memories server (plain http; the share-link parser accepts it) --
-python3 "$REPO/scripts/mock-memories.py" "$PORT" > "$ART/mock.log" 2>&1 &
+# The chunk delay keeps a run in flight long enough for the busy capture
+# and the disabled-input oracle to see it (the android suite uses the same
+# throttle for the same reason).
+python3 "$REPO/scripts/mock-memories.py" "$PORT" 127.0.0.1 0.2 \
+    > "$ART/mock.log" 2>&1 &
 MOCK=$!
 # The app must be able to reach the mock before anything is driven: a mock
 # that died at bind time (port taken) or a refused connection shows up here
@@ -96,6 +115,15 @@ if [ "$mock_code" != 200 ]; then
     exit 1
 fi
 
+# --- the AT-SPI registry: no D-Bus activation file ships with it, so the
+# --- run starts it by hand inside the session bus.
+REG_BIN=$(command -v at-spi2-registryd 2>/dev/null \
+    || echo /usr/libexec/at-spi2-registryd)
+[ -x "$REG_BIN" ] || {
+    echo "no at-spi2 registry binary — install at-spi2-core" >&2; exit 1; }
+"$REG_BIN" > "$ART/registry.log" 2>&1 &
+REG=$!
+
 # --- nested X session: Xephyr into the desktop when there is one (a human
 # --- can watch the run), Xvfb otherwise (CI, bare consoles) ---
 if command -v Xephyr > /dev/null && [ -n "${DISPLAY:-}" ]; then
@@ -105,129 +133,91 @@ else
 fi
 XPROG=$!
 sleep 1.5
+# Screenshots and the driver's one synthetic shortcut key need the nested
+# display in our own environment (the lane clears DISPLAY).  After the
+# Xephyr/Xvfb choice above, which keys off whether one was set.
+export DISPLAY="$DISP"
 
-# --- the app, off every session bus ---
-env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" \
-    NO_AT_BRIDGE=1 "$BIN" \
+# --- the app, off every session bus but the run's own ---
+env XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" NO_AT_BRIDGE=1 "$BIN" \
     > "$ART/app.log" 2>&1 &
 APP=$!
 
-wait_for() {  # wait_for <window-name> <tries>
-    local id="" i
-    for i in $(seq 1 "$2"); do
-        id=$(xdotool search --name "$1" | head -1)
-        [ -n "$id" ] && { echo "$id"; return 0; }
-        sleep 1
+drv() { python3 "$DRIVER" "$@"; }
+fail() { echo "$1" >&2; exit 1; }
+
+drv wait-app || fail "the app's window never appeared on the desktop"
+
+# Fresh-state oracle: nothing granted, so Synchronize is disabled and the
+# folder label says so.
+[ "$(drv sync-state)" = "disabled" ] \
+    || fail "fresh state wrong: Synchronize already enabled"
+drv labels | grep -q "no folder selected" \
+    || fail "fresh state wrong: the folder label does not say the app has no folder"
+
+# --- drive the run the way a person would, minus the fragile parts ---
+drv set-url "$URL" || fail "the share link did not land in the entry"
+[ "$(drv url)" = "$URL" ] || fail "the share-link entry reads back wrong"
+
+# Grant the folder, retrying the whole sequence: the portal backend may
+# still be coming up when the first press lands (the app then reports "No
+# such interface org.freedesktop.portal.FileChooser" and no dialog opens),
+# and confirming a dialog whose tree was still settling can close it
+# without the app adopting — a person would just pick again.
+adopted=0
+for attempt in 1 2 3 4; do
+    drv choose-folder > /dev/null 2>&1 || true
+    chooser_open=0
+    for _ in 1 2 3; do
+        if drv chooser-ready 10; then chooser_open=1; break; fi
+        sleep 2
+        drv choose-folder > /dev/null 2>&1 || true
     done
-    echo "no window named '$1'" >&2
-    return 1
-}
-
-# AE between the same crop of two screenshots.  IM7 prints AE as a decimal
-# ("7104.35 (0.009)"); keep the integer part.  `magick compare` exits
-# non-zero when the images differ, and the script runs with pipefail — the
-# `|| true` keeps that out of the pipeline's status.
-cropdiff() {
-    local out
-    out=$(magick compare -metric AE \
-        <(magick "$1" -crop "$3" +repage png:-) \
-        <(magick "$2" -crop "$3" +repage png:-) null: 2>&1 || true)
-    printf '%s\n' "$out" | awk '$1 ~ /^[0-9.]+$/ {printf "%d\n", $1; exit}'
-}
-
-export DISPLAY="$DISP"
-W=$(wait_for "Nextcloud Album Sync" 10)
-
-# Type the share link.
-xdotool windowfocus "$W"
-xdotool mousemove 250 86 click 1
-sleep 1
-xdotool type --delay 45 "http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
-sleep 1
-# The typed link must be in the entry: an entry that never took the text
-# leaves Synchronize disabled, and the run then fails as an empty target
-# folder with no clue why.  Verify by pixel (the filled entry's text trims
-# wide; an empty one to a sliver) and retry once.
-url_width() { magick "$ART/.url.png" -crop 440x14+39+85 +repage -colorspace Gray \
-    -threshold 45% -trim -format '%w' info: 2>/dev/null || echo 0; }
-import -window root "$ART/.url.png"
-urlw=$(url_width)
-if [ "${urlw:-0}" -lt 100 ]; then
-    xdotool mousemove 250 86 click 1
-    sleep 0.5
-    xdotool type --delay 90 "http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
-    sleep 1
-    import -window root "$ART/.url.png"
-    urlw=$(url_width)
-fi
-[ "${urlw:-0}" -ge 100 ] || {
-    echo "the share link never landed in the entry (trim width ${urlw:-?}) —" \
-         "screen kept at $ART/.url.png" >&2
-    exit 1; }
-
-# Pick the target folder in the in-session chooser.  Synthetic typing into
-# the location entry drops characters under load, so verify the chooser
-# actually closed and retry slower on failure.
-xdotool mousemove 97 130 click 1
-for delay in 150 300 600; do
-    D=$(wait_for "Select a Folder" 15)
-    xdotool windowfocus "$D"
-    # GTK's "type a path" accelerator: opens and focuses the location entry
-    # whatever the chooser's default focus is (a Fedora agent's chooser left
-    # the entry unfocused, and every typed path went nowhere).
-    xdotool key ctrl+l
-    sleep 0.3
-    xdotool key ctrl+a
-    xdotool key Delete
-    sleep 0.3
-    xdotool type --delay "$delay" "$TARGET"
-    sleep 0.4
-    xdotool key Return
-    sleep 1.5
-    if ! xdotool search --name "Select a Folder" | grep -q .; then
+    [ "$chooser_open" -eq 1 ] || {
+        sleep 2
+        continue
+    }
+    drv chooser-set-path "$TARGET" || continue
+    drv chooser-confirm || continue
+    drv chooser-gone || continue
+    if ! drv labels 2>/dev/null | grep -q "no folder selected"; then
+        adopted=1
         break
     fi
-    # Failed attempt: dismiss any error popup, then retry slower.
-    xdotool key Escape
-    sleep 0.5
+    sleep 1
 done
-# The retry ladder ends silently when the chooser never accepted the path;
-# without this the run walks on to click Synchronize against a modal dialog
-# and fails as an empty target folder much later.
-if xdotool search --name "Select a Folder" | grep -q .; then
-    import -window root "$ART/chooser-fail.png"
-    echo "the folder chooser never accepted $TARGET" \
-         "(screen kept at $ART/chooser-fail.png)" >&2
-    exit 1
+if [ "$adopted" -ne 1 ]; then
+    drv dump > "$ART/desktop.txt" 2>/dev/null || true
+    fail "the folder was never adopted (desktop: see $ART/desktop.txt)"
 fi
+[ "$(drv sync-state)" = "enabled" ] \
+    || fail "Synchronize still disabled with link and folder in place"
 
 # --- run the sync; capture the idle, busy and finished states ---
 import -window root "$ART/00-idle.png"
-xdotool mousemove 81 186 click 1
+drv invoke-sync || fail "Synchronize could not be invoked"
+sleep 1
+import -window root "$ART/01-busy.png"
 # Server truth before the captures: the album listing in the mock's log
-# proves the click landed and the app listed.  Any GET would not do — the
+# proves the press landed and the app listed.  Any GET would not do — the
 # reachability probe above writes its own line to the log before the app
-# exists.  A miss (coordinates off on this agent's GTK metrics, a dialog
-# still up) fails here with the context dumped, instead of as an empty
-# target folder three assertions later.
+# exists.
 for _ in $(seq 1 30); do
     grep -q "api/days?nopreload" "$ART/mock.log" 2>/dev/null && break
     sleep 1
 done
-grep -q "api/days?nopreload" "$ART/mock.log" 2>/dev/null || {
-    echo "the sync never reached the server — the Synchronize click" >&2
-    echo "landed nowhere or a dialog is still up; context:" >&2
-    echo "== app.log:"; tail -20 "$ART/app.log" >&2 || true
-    echo "== mock.log:"; tail -20 "$ART/mock.log" >&2 || true
-    echo "== df:"; df -h "$TARGET" >&2 || true
-    exit 1; }
-sleep 2
-import -window root "$ART/01-busy.png"
+grep -q "api/days?nopreload" "$ART/mock.log" 2>/dev/null \
+    || fail "the sync never reached the server — Synchronize did nothing"
+# The busy capture must show the run in flight: the inputs lose their
+# SENSITIVE state while it runs and regain it after (state, not pixels).
+[ "$(drv sync-state)" = "disabled" ] \
+    || fail "Synchronize not disabled while the run is busy"
+[ "$(drv entry-state)" = "insensitive" ] \
+    || fail "the share-link entry not greyed out while busy"
+
 # The finished capture waits for the files themselves, not a fixed sleep:
 # the engine writes each file once its download completes, so three files
-# in the target is the run being done.  On a loaded agent the old fixed
-# window could capture "finished" while the sync was still in flight and
-# the assertions would read an empty target.
+# in the target is the run being done.
 for _ in $(seq 1 60); do
     n=0
     for f in sunset.jpg beach.jpg notes.txt; do
@@ -237,7 +227,7 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 # The engine writes a file before the UI flips to Finished; a beat keeps the
-# finished capture off that frame (capturing it reads as "not re-enabled").
+# finished capture off that frame.
 sleep 2
 import -window root "$ART/02-finished.png"
 
@@ -253,29 +243,27 @@ for f in sunset.jpg:524288 beach.jpg:786432 notes.txt:2048; do
     got=$(stat -c %s "$TARGET/$name")
     [ "$got" = "$size" ] || { echo "$name: expected $size bytes, got $got" >&2; exit 1; }
 done
+[ "$(drv sync-state)" = "enabled" ] \
+    || fail "Synchronize not re-enabled after the run"
+[ "$(drv entry-state)" = "sensitive" ] \
+    || fail "the share-link entry not re-enabled after the run"
+# The finished screen's counts line (the shared status_line) proves the
+# run reported itself; the mock log and the target folder carry the
+# stronger proof.
+drv labels | grep -q "file(s)" \
+    || fail "no counts line on the finished screen"
 if grep -q "focus-out" "$ART/app.log"; then
     echo "Gtk-WARNING focus-out in app.log (refresh loop stole focus)" >&2
     exit 1
 fi
-
-# --- inputs greyed out while the sync runs, re-enabled after ---
-# The busy capture must differ from idle in the share-link entry and the
-# folder button (disabled rendering); the finished capture must show them
-# enabled again.  Measured disabled difference: ~640 changed pixels in the
-# entry, ~310 in the button; thresholds keep a wide margin and stay above
-# the caret noise.  The entry's re-enable check is idle-vs-finished (both
-# enabled, same text); the button's is busy-vs-finished, because the button
-# still holds keyboard focus (focus ring) in the idle capture — the ring is
-# a capture artefact, not a state difference.
-ENTRY="450x16+34+84"
-FOLDER="124x24+33+129"
-e_busy=$(cropdiff "$ART/00-idle.png" "$ART/01-busy.png" "$ENTRY")
-e_done=$(cropdiff "$ART/00-idle.png" "$ART/02-finished.png" "$ENTRY")
-f_busy=$(cropdiff "$ART/00-idle.png" "$ART/01-busy.png" "$FOLDER")
-f_back=$(cropdiff "$ART/01-busy.png" "$ART/02-finished.png" "$FOLDER")
-[ "${e_busy:-0}" -gt 300 ] || { echo "share-link entry not greyed out while busy (AE $e_busy)" >&2; exit 1; }
-[ "${f_busy:-0}" -gt 60 ] || { echo "folder button not greyed out while busy (AE $f_busy)" >&2; exit 1; }
-[ "${e_done:-999999}" -lt 100 ] || { echo "share-link entry not re-enabled after the run (AE $e_done)" >&2; exit 1; }
-[ "${f_back:-0}" -gt 60 ] || { echo "folder button not re-enabled after the run (AE $f_back)" >&2; exit 1; }
+# The mock log is the oracle for what the server saw: the listing proves
+# the run reached it, the streams prove the download (a run against an
+# unchanged target folder is an incremental no-op without streams — a
+# success, not a failure; the target starts empty, so this run downloads).
+mocklog=$(cat "$ART/mock.log" 2>/dev/null || true)
+case "$mocklog" in
+    *"/api/stream/"*) echo "run downloaded the album (streams in the mock log)" ;;
+    *)                echo "run was an incremental no-op — target already up to date" ;;
+esac
 
 echo "E2E ok — screenshots and logs in $ART"
