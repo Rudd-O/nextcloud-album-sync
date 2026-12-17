@@ -95,6 +95,12 @@ pipeline {
 		}
 		stage('Build and test') {
 			agent { label 'rust && android' }
+			// The agent-side SDK location, set once for every sub-stage
+			// (setup-android.sh installs there; AGP and build-android.sh
+			// resolve it from here).
+			environment {
+				ANDROID_HOME = "${HOME}/.local/android-sdk"
+			}
 			// One sub-stage per step, so a failure names the step that died.
 			stages {
 				stage('Provision toolchain') {
@@ -111,7 +117,6 @@ pipeline {
 								# (idempotent, and outside the workspace so the clean
 								# checkout between builds does not wipe it); the master
 								# installs nothing at all.
-								export ANDROID_HOME="$HOME/.local/android-sdk"
 								./scripts/setup-android.sh
 								BT=""
 								for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
@@ -145,10 +150,8 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								# AGP finds the SDK through ANDROID_HOME (or
-								# local.properties); same agent-side location as
-								# the provision step.
-								export ANDROID_HOME="$HOME/.local/android-sdk"
+								# AGP finds the SDK through the stage-level
+								# ANDROID_HOME (or local.properties).
 								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 								(cd android && ./gradlew testDebugUnitTest --console=plain)
 							'''
@@ -182,8 +185,6 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								# Same agent-side SDK location as the provision step.
-								export ANDROID_HOME="$HOME/.local/android-sdk"
 								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
 							'''
 						}
@@ -231,6 +232,9 @@ pipeline {
 				expression { return env.RELEASE_TAG != '' }
 			}
 			agent { label 'rust && android' }
+			environment {
+				ANDROID_HOME = "${HOME}/.local/android-sdk"
+			}
 			steps {
 				dir('src') {
 					unstash 'dist'
@@ -241,7 +245,6 @@ pipeline {
 						sh '''
 							# Same agent-side provisioning as the build stage (the
 							# sign stage may land on a different executor).
-							export ANDROID_HOME="$HOME/.local/android-sdk"
 							./scripts/setup-android.sh
 							BT=""
 							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
