@@ -18,9 +18,8 @@
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
 // and 'android-release-keystore-pass' (secret text); the master node needs
-// gh and git; the agent node needs rust and an Android SDK with build-tools
-// (preinstalled, RPM-provisioned — nothing is installed on the master);
-// dnf covers the rest there: gtk4-devel, mingw64-gcc, the JDK
+// gh and git, and nothing is installed on it; the agent node needs rust,
+// and dnf covers the rest there: gtk4-devel, mingw64-gcc, the JDK
 // (java-25-openjdk-devel — Gradle's toolchain resolution probes for the
 // JAVA_COMPILER capability, which the headless JRE does not provide;
 // -devel owns bin/javac in the same /usr/lib/jvm tree), clippy
@@ -47,34 +46,35 @@ pipeline {
 		}
 		stage('Checkout') {
 			steps {
-				dir('src') {
-					checkout([
-						$class: 'GitSCM',
-						branches: scm.branches,
-						extensions: [
-							[$class: 'CleanBeforeCheckout'],
-							[
-								$class: 'SubmoduleOption',
-								disableSubmodules: false,
-								parentCredentials: false,
-								recursiveSubmodules: true,
-								trackingSubmodules: false
-							],
+				checkout([
+					$class: 'GitSCM',
+					branches: scm.branches,
+					extensions: [
+						[$class: 'CleanBeforeCheckout'],
+						[
+							$class: 'SubmoduleOption',
+							disableSubmodules: false,
+							parentCredentials: false,
+							recursiveSubmodules: true,
+							trackingSubmodules: false
 						],
-						userRemoteConfigs: scm.userRemoteConfigs,
-					])
-					script {
-						env.RELEASE_TAG = sh(
-							returnStdout: true,
-							script: 'git tag --points-at HEAD 2>/dev/null | head -1'
-						).trim()
-						env.CRATE_VERSION = sh(
-							returnStdout: true,
-							script: '''sed -n 's/^version[[:space:]]*=[[:space:]]*"\\([^"]*\\)"/\\1/p' Cargo.toml | head -1'''
-						).trim()
-					}
-					stash name: 'source'
+					],
+					userRemoteConfigs: scm.userRemoteConfigs,
+				])
+				script {
+					env.RELEASE_TAG = sh(
+						returnStdout: true,
+						script: 'git tag --points-at HEAD 2>/dev/null | head -1'
+					).trim()
+					env.CRATE_VERSION = sh(
+						returnStdout: true,
+						script: '''sed -n 's/^version[[:space:]]*=[[:space:]]*"\\([^"]*\\)"/\\1/p' Cargo.toml | head -1'''
+					).trim()
 				}
+				// The root workspace holds Jenkins's own @script/@tmp
+				// machinery, which the Ant default excludes do not cover;
+				// keep it out of the stash.
+				stash name: 'source', excludes: '@script/**,@tmp/**'
 			}
 		}
 		stage('Resolve the tag') {
@@ -82,14 +82,12 @@ pipeline {
 				expression { return env.RELEASE_TAG != '' }
 			}
 			steps {
-				dir('src') {
-					script {
-						if (env.RELEASE_TAG !=~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) {
-							error "'${env.RELEASE_TAG}' is not a version tag (v<major>.<minor>.<micro> expected)"
-						}
-						if (env.RELEASE_TAG.minus('v') != env.CRATE_VERSION) {
-							error "tag ${env.RELEASE_TAG} does not match the crate version (${env.CRATE_VERSION})"
-						}
+				script {
+					if (env.RELEASE_TAG !=~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) {
+						error "'${env.RELEASE_TAG}' is not a version tag (v<major>.<minor>.<micro> expected)"
+					}
+					if (env.RELEASE_TAG.minus('v') != env.CRATE_VERSION) {
+						error "tag ${env.RELEASE_TAG} does not match the crate version (${env.CRATE_VERSION})"
 					}
 				}
 			}
@@ -106,97 +104,83 @@ pipeline {
 			stages {
 				stage('Provision toolchain') {
 					steps {
-						dir('src') {
-							unstash 'source'
-							script {
-								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
-								                  'java-25-openjdk-devel', 'clippy',
-								                  'rust-std-static-x86_64-pc-windows-gnu'])
-							}
-							sh '''
-								# The agent provisions the SDK into ~/.local/android-sdk
-								# (idempotent, and outside the workspace so the clean
-								# checkout between builds does not wipe it); the master
-								# installs nothing at all.
-								./scripts/setup-android.sh
-								BT=""
-								for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-									[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
-								done
-								[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-								rm -rf dist
-								# The windows target's std comes from the
-								# rust-std-static-x86_64-pc-windows-gnu RPM (same
-								# version line as the rust/cargo/clippy RPMs).
-							'''
+						unstash 'source'
+						script {
+							funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
+							                  'java-25-openjdk-devel', 'clippy',
+							                  'rust-std-static-x86_64-pc-windows-gnu'])
 						}
+						sh '''
+							# The agent provisions the SDK into ~/.local/android-sdk
+							# (idempotent, and outside the workspace so the clean
+							# checkout between builds does not wipe it); the master
+							# installs nothing at all.
+							./scripts/setup-android.sh
+							BT=""
+							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+							done
+							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+							rm -rf dist
+							# The windows target's std comes from the
+							# rust-std-static-x86_64-pc-windows-gnu RPM (same
+							# version line as the rust/cargo/clippy RPMs).
+						'''
 					}
 				}
 				stage('Cargo test') {
 					steps {
-						dir('src') { sh 'cargo test' }
+						sh 'cargo test'
 					}
 				}
 				stage('Clippy') {
 					steps {
-						dir('src') {
-							sh '''
-								cargo clippy --all-targets
-								cargo clippy --target x86_64-pc-windows-gnu --all-targets
-							'''
-						}
+						sh '''
+							cargo clippy --all-targets
+							cargo clippy --target x86_64-pc-windows-gnu --all-targets
+						'''
 					}
 				}
 				stage('Gradle tests') {
 					steps {
-						dir('src') {
-							sh '''
-								# AGP finds the SDK through the stage-level
-								# ANDROID_HOME (or local.properties).
-								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-								(cd android && ./gradlew testDebugUnitTest --console=plain)
-							'''
-						}
+						sh '''
+							# AGP finds the SDK through the stage-level
+							# ANDROID_HOME (or local.properties).
+							export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+							(cd android && ./gradlew testDebugUnitTest --console=plain)
+						'''
 					}
 				}
 				stage('Build linux') {
 					steps {
-						dir('src') {
-							sh '''
-								cargo build --release
-								mkdir -p dist
-								cp target/release/nextcloud-album-sync \
-									"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-							'''
-						}
+						sh '''
+							cargo build --release
+							mkdir -p dist
+							cp target/release/nextcloud-album-sync \
+								"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+						'''
 					}
 				}
 				stage('Build windows') {
 					steps {
-						dir('src') {
-							sh '''
-								cargo build --release --target x86_64-pc-windows-gnu
-								cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
-									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-							'''
-						}
+						sh '''
+							cargo build --release --target x86_64-pc-windows-gnu
+							cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
+								"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+						'''
 					}
 				}
 				stage('Build android (unsigned)') {
 					steps {
-						dir('src') {
-							sh '''
-								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
-							'''
-						}
+						sh '''
+							ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+						'''
 					}
 				}
 				stage('Collect artifacts') {
 					steps {
-						dir('src') {
-							sh 'file dist/*'
-							stash includes: 'dist/*', name: 'dist'
-						}
+						sh 'file dist/*'
+						stash includes: 'dist/*', name: 'dist'
 					}
 				}
 			}
@@ -209,18 +193,16 @@ pipeline {
 		// that unnecessary.
 		stage('Push origin') {
 			steps {
-				dir('src') {
-					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
-						sh '''
-							URL="https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git"
-							if [ "${BRANCH_NAME:-}" = "master" ]; then
-								git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
-							fi
-							if [ -n "${RELEASE_TAG:-}" ]; then
-								git push "$URL" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
-							fi
-						'''
-					}
+				withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+					sh '''
+						URL="https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git"
+						if [ "${BRANCH_NAME:-}" = "master" ]; then
+							git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
+						fi
+						if [ -n "${RELEASE_TAG:-}" ]; then
+							git push "$URL" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+						fi
+					'''
 				}
 			}
 		}
@@ -237,31 +219,33 @@ pipeline {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
 			}
 			steps {
-				dir('src') {
-					unstash 'dist'
-					withCredentials([
-						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
-						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
-					]) {
-						sh '''
-							# Same agent-side provisioning as the build stage (the
-							# sign stage may land on a different executor).
-							./scripts/setup-android.sh
-							BT=""
-							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
-							done
-							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
-							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
-							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
-								--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
-							"$BT/apksigner" verify "$APK"
-							rm -f "$UNSIGNED"
-						'''
-					}
-					stash includes: 'dist/*', name: 'dist'
+				// The sign stage may land on a different executor than the
+				// build one; bring the source along too, so the provisioning
+				// script and the dist layout exist wherever this runs.
+				unstash 'source'
+				unstash 'dist'
+				withCredentials([
+					file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
+					string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
+				]) {
+					sh '''
+						# Same agent-side provisioning as the build stage (the
+						# sign stage may land on a different executor).
+						./scripts/setup-android.sh
+						BT=""
+						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+						done
+						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+						APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
+						UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
+						"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
+							--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
+						"$BT/apksigner" verify "$APK"
+						rm -f "$UNSIGNED"
+					'''
 				}
+				stash includes: 'dist/*', name: 'dist'
 			}
 		}
 		// The draft exists only from here on: a build that fails must not
@@ -272,21 +256,19 @@ pipeline {
 				expression { return env.RELEASE_TAG != '' }
 			}
 			steps {
-				dir('src') {
-					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
-						sh '''
-							TAG="$RELEASE_TAG"
-							# The tag landed on GitHub in the Push origin stage;
-							# drafting just anchors the release to it.  Re-runs
-							# are create-if-missing safe.
-							awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
-								CHANGES.md > notes.md || true
-							[ -s notes.md ] || echo "Release ${TAG}." > notes.md
-							gh release view "$TAG" > /dev/null 2>&1 \
-								|| gh release create "$TAG" --draft \
-									--title "$TAG" --notes-file notes.md
-						'''
-					}
+				withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+					sh '''
+						TAG="$RELEASE_TAG"
+						# The tag landed on GitHub in the Push origin stage;
+						# drafting just anchors the release to it.  Re-runs
+						# are create-if-missing safe.
+						awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
+							CHANGES.md > notes.md || true
+						[ -s notes.md ] || echo "Release ${TAG}." > notes.md
+						gh release view "$TAG" > /dev/null 2>&1 \
+							|| gh release create "$TAG" --draft \
+								--title "$TAG" --notes-file notes.md
+					'''
 				}
 			}
 		}
@@ -295,16 +277,14 @@ pipeline {
 				expression { return env.RELEASE_TAG != '' }
 			}
 			steps {
-				dir('src') {
-					unstash 'dist'
-					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
-						sh '''
-							TAG="$RELEASE_TAG"
-							gh release upload "$TAG" dist/* --clobber
-							gh release edit "$TAG" --draft=false
-							gh release view "$TAG" --json assets --jq '.assets[].name'
-						'''
-					}
+				unstash 'dist'
+				withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+					sh '''
+						TAG="$RELEASE_TAG"
+						gh release upload "$TAG" dist/* --clobber
+						gh release edit "$TAG" --draft=false
+						gh release view "$TAG" --json assets --jq '.assets[].name'
+					'''
 				}
 			}
 		}
