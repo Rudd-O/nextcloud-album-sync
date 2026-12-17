@@ -135,9 +135,9 @@ build-tools 36.0.0, platform android-35) into the project-local, gitignored
 
 Requirements: `curl`, `unzip`, a JDK 17+ (`java`). The Gradle wrapper
 downloads Gradle itself on first run.  The script honours `ANDROID_HOME`
-at install time; the Jenkins pipeline, however, installs no SDK at all —
-agent and signing node use a preinstalled, RPM-provisioned SDK (outside
-`$HOME`) or point `ANDROID_HOME` at one.
+at install time; the Jenkins pipeline uses it on the build agent with
+`ANDROID_HOME=~/.local/android-sdk` (idempotent, and outside the workspace
+so clean checkouts do not wipe it).  The master installs nothing.
 
 Build the APK:
 

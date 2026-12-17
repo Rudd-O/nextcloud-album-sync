@@ -7,12 +7,13 @@
 // unsigned, via ANDROID_UNSIGNED=1), then signs the APK with the keystore
 // from the Jenkins secret store — build+test and sign are separate stages
 // (the dist travels by stash between them), and the signing step is the
-// only one that ever sees the key, on the node that has the Android SDK,
-// so no node installs anything extra.  Master then lands the tag on GitHub
-// (the tag carries its commit; the tag push only happens after a successful
-// build), creates the draft release with the CHANGES.md notes anchored to
-// it, and publishes once all assets are uploaded — a failed build leaves
-// GitHub untouched.  See AGENTS.md -> Releasing.
+// only one that ever sees the key, on the node that has the Android SDK
+// (the agent provisions it into ~/.local/android-sdk; the master installs
+// nothing).  Master then syncs origin — pushing
+// the branch after a successful build and test, and the tag on a release
+// build (only then; a failed build leaves GitHub untouched) — creates the
+// draft release with the CHANGES.md notes anchored to the tag, and
+// publishes once all assets are uploaded.  See AGENTS.md -> Releasing.
 //
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
@@ -21,7 +22,10 @@
 // (preinstalled, RPM-provisioned — nothing is installed on the master);
 // dnf covers the rest there: gtk4-devel, mingw64-gcc and the JDK
 // (java-25-openjdk-headless — Gradle compiles through the in-process
-// compiler API, so the javac binary from -devel is not needed).
+// compiler API, so the javac binary from -devel is not needed).  The agent
+// provisions the Android SDK into ~/.local/android-sdk via
+// scripts/setup-android.sh (idempotent, outside the workspace); the master
+// installs nothing.
 pipeline {
 	agent { label 'master' }
 	options {
@@ -96,10 +100,12 @@ pipeline {
 					}
 					sh '''
 						set -eu
-						# The pipeline never installs the Android SDK: nothing may
-						# be installed on the master, and the agent must use the
-						# preinstalled (RPM-provisioned, outside $HOME) SDK.  Fail
-						# loudly when it is missing instead of installing anything.
+						# The agent provisions the SDK into ~/.local/android-sdk
+						# (idempotent, and outside the workspace so the clean
+						# checkout between builds does not wipe it); the master
+						# installs nothing at all.
+						export ANDROID_HOME="$HOME/.local/android-sdk"
+						./scripts/setup-android.sh
 						BT=""
 						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
 							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
@@ -130,6 +136,30 @@ pipeline {
 				}
 			}
 		}
+		// Origin sync: the buildserver trigger means GitHub knows nothing
+		// until this point.  Push the branch after a successful build and
+		// test; on a release build also push the tag (the tag carries its
+		// commit, and only a successful build ever gets this far).  A
+		// maintainer may still push to origin by hand; the pipeline makes
+		// that unnecessary.
+		stage('Push origin') {
+			steps {
+				dir('src') {
+					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+						sh '''
+							set -eu
+							URL="https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git"
+							if [ "${BRANCH_NAME:-}" = "master" ]; then
+								git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
+							fi
+							if [ -n "${RELEASE_TAG:-}" ]; then
+								git push "$URL" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+							fi
+						'''
+					}
+				}
+			}
+		}
 		// Signing as its own stage: the keystore secrets exist only here,
 		// and the signed dist travels by stash in case this stage lands on
 		// a different executor of the same label.
@@ -144,6 +174,10 @@ pipeline {
 					]) {
 						sh '''
 							set -eu
+							# Same agent-side provisioning as the build stage (the
+							# sign stage may land on a different executor).
+							export ANDROID_HOME="$HOME/.local/android-sdk"
+							./scripts/setup-android.sh
 							BT=""
 							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
 								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
@@ -174,14 +208,9 @@ pipeline {
 						sh '''
 							set -eu
 							TAG="$RELEASE_TAG"
-							# Land the tag on GitHub before drafting: the release
-							# anchors to the tag, and the tag needs its commit on
-							# GitHub — pushing the tag carries the commit along.
-							# (origin/master catches up on the next normal push;
-							# the release commit is reachable via the tag
-							# meanwhile.)  Re-runs are up-to-date-safe.
-							git push "https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git" \
-								"refs/tags/$TAG:refs/tags/$TAG"
+							# The tag landed on GitHub in the Push origin stage;
+							# drafting just anchors the release to it.  Re-runs
+							# are create-if-missing safe.
 							awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
 								CHANGES.md > notes.md || true
 							[ -s notes.md ] || echo "Release ${TAG}." > notes.md

@@ -13,11 +13,10 @@ it); master then lands the tag on GitHub (the tag carries its commit, so a
 failed build leaves GitHub untouched), creates the draft release with the
 change-log notes anchored to it and publishes once all assets are uploaded.
 `.github/workflows/release.yml` is gone; the test workflows stay.
-`scripts/build-android.sh` gained `ANDROID_UNSIGNED=1`, and
-`scripts/setup-android.sh` honours `ANDROID_HOME`; the Jenkins pipeline
-itself installs no SDK anywhere — agent and signing node use a
-preinstalled, RPM-provisioned SDK (outside `$HOME`) and fail loudly when
-it is missing.
+`scripts/build-android.sh` gained `ANDROID_UNSIGNED=1`, and the Jenkins
+pipeline provisions the Android SDK on the build agent into
+`~/.local/android-sdk` (idempotent, outside the workspace so clean
+checkouts do not wipe it); the master installs nothing.
 
 New `scripts/android-e2e.sh`: an end-to-end run of the Android edition on
 a Waydroid VM — the mock Memories server is pushed into and started there,
