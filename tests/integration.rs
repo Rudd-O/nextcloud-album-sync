@@ -764,6 +764,49 @@ async fn concurrent_downloads_all_land() {
     std::fs::remove_dir_all(&target).ok();
 }
 
+/// A listing request that never answers must not block cancellation: with
+/// the sync hung in the Listing phase, signalling cancel has to end the run
+/// promptly — the no-data timeout (30 s) must not be what unblocks it.
+#[tokio::test]
+async fn cancel_during_hung_listing_ends_the_run_promptly() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    std::thread::spawn(move || {
+        // Accept and hold every connection open without ever answering.
+        for conn in listener.incoming() {
+            match conn {
+                Ok(stream) => std::mem::forget(stream),
+                Err(_) => break,
+            }
+        }
+    });
+
+    let client = MemoriesClient::new(&format!("http://{addr}/apps/memories"), "TOK")
+        .expect("client");
+    let engine = SyncEngine::new(
+        client,
+        Arc::new(NativeFs::new(std::env::temp_dir()).expect("target")),
+    );
+    let progress = Arc::new(SyncProgress::new());
+    let (tx, rx) = cancel_channel();
+
+    let p = Arc::clone(&progress);
+    let run = tokio::spawn(async move { engine.run(p, rx).await });
+    // Let the listing request go out and hang, then cancel.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let cancelled_at = Instant::now();
+    tx.cancel();
+    let outcome = run.await.expect("task").expect("run returns Ok");
+    let elapsed = cancelled_at.elapsed();
+
+    assert!(outcome.cancelled, "the run must report cancellation");
+    assert_eq!(progress.phase(), Phase::Cancelled);
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "cancel took {elapsed:?}: the hung listing must be interrupted, not awaited"
+    );
+}
+
 #[test]
 fn remote_file_type_is_exported() {
     // Compile-time check that the public types used by tests exist.

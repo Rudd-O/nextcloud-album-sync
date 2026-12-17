@@ -5,6 +5,12 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Desktop: three UI-state fixes — a fresh session no longer reports busy
+(every control was greyed out and unclickable at startup), Cancel ends the
+run immediately even while the album listing is hung (previously the run
+waited for the 30 s no-data timeout), and the GTK front-end's wrapping
+labels fill the window width instead of a narrow natural width.
+
 Desktop: while a sync runs the inputs stay on screen, disabled, instead of
 being hidden behind the progress view — the egui editions (Windows/macOS)
 and the GTK edition (Linux) both keep the single column, and the egui

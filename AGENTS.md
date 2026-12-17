@@ -181,4 +181,7 @@ recorded under `## Unreleased`; at release, that section is renamed to
 ### Verifying work
 
 Verify with visible evidence before calling anything done: command
-output and test counts, not "should work".
+output and test counts, not "should work".  For front-end changes, drive
+the app headlessly and look at the screenshots (Developer.md → *Manual GUI
+testing of the desktop editions*); compiling and unit tests are not visible
+evidence for UI behaviour.

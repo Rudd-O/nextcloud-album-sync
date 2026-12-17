@@ -246,6 +246,49 @@ sync target. The `Android` GitHub workflow runs it (plus a debug build) on
 pushes and pull requests touching `android/`; the release pipeline builds
 the APK on every tag.
 
+## Manual GUI testing of the desktop editions (headless)
+
+Front-end changes are verified by driving the app on a virtual display and
+looking at screenshots — compiling and unit tests are not visible evidence
+for UI behaviour.  The recipe (Xvfb + xdotool + ImageMagick) and the traps
+hit so far:
+
+* Virtual display: `Xvfb :97 -screen 0 1024x768x24 &` for interactive runs
+  (keep it alive across commands); `xvfb-run --auto-servernum -- <app>` for
+  one-shot scripted runs that need no interaction.  Clicks and keys:
+  `xdotool mousemove X Y click 1`, `xdotool type --delay 10 <text>`;
+  screenshots: `import -window root shot.png`.  There is no window
+  manager: set focus with `xdotool windowfocus <id>` and fix oversized
+  windows with `windowmove` / `windowsize`.
+* **Isolate D-Bus.**  Launch under
+  `dbus-run-session -- env NO_AT_BRIDGE=1 DISPLAY=:97 ./target/release/nextcloud-album-sync`,
+  with `DISPLAY` set *outside* `dbus-run-session`.  Otherwise the app
+  inherits the developer session's bus: GTK hands the folder dialog to the
+  session's `xdg-desktop-portal`, and the portal daemon renders its window
+  on the DISPLAY of its own environment — on the developer's real screen,
+  while the virtual display stays empty.  A private bus does not prevent
+  portal activation (the portal `.service` files are system-wide); the
+  outer `DISPLAY=:97` is what keeps the portal's windows on the virtual
+  display.
+* Folder-dialog quirks with the portal backend (GTK 4.22, observed):
+  * the dialog can be wider than the virtual screen; move/resize it first;
+  * the location entry (opened with `/` or `Ctrl+L`) does not commit on
+    Return or KP_Enter under synthetic input; the reliable drive is
+    sidebar click → row click → Select button;
+  * type slowly (`--delay 10`): fast synthetic typing corrupts the path;
+  * portal start-up can stall ~25 s on `org.freedesktop.secrets`
+    activation; poll with `xdotool search --name "Select a Folder"`
+    instead of sleeping once;
+  * a stalled portal leaves the request pending with no error in the app;
+    the dialog simply never appears.
+* Cleanup: killed test runs leave `xdg-desktop-portal-gtk` daemons and
+  windows on the virtual display.  Kill the ones whose `/proc/<pid>/environ`
+  shows the test DISPLAY — never `pkill -f xdg-desktop-portal-gtk`, the
+  developer session's portal matches too.
+* Read the app's stderr as evidence too: a `Gtk-WARNING` about a missing
+  focus-out event on a text widget means the refresh loop made a focused
+  widget insensitive — a real UI bug, not noise.
+
 ## On-device testing
 
 End-to-end verification of the Android app happens on a remote Waydroid

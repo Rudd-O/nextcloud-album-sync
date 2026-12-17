@@ -239,9 +239,11 @@ impl Session {
         self.progress.phase()
     }
 
-    /// Whether a sync is in flight (listing or downloading).
+    /// Whether a sync is in flight (listing or downloading). A fresh session
+    /// is never busy even though the progress state starts in the Listing
+    /// phase: the phase only means "in flight" once a run has been started.
     pub fn busy(&self) -> bool {
-        matches!(self.phase(), Phase::Listing | Phase::Downloading)
+        self.started && matches!(self.phase(), Phase::Listing | Phase::Downloading)
     }
 
     /// A consistent snapshot of the progress counters.
@@ -486,6 +488,15 @@ mod tests {
         // Live bytes = done + in-flight.
         assert!(label.contains("500 B / 1000 B"));
         assert!(label.contains("6 file(s) to go"));
+    }
+
+    #[test]
+    fn fresh_session_is_not_busy() {
+        let session = Session::new(Arc::new(std::sync::Mutex::new(None)));
+        // The progress state starts in the Listing phase, but nothing has
+        // been started: the UI must treat a fresh session as idle.
+        assert_eq!(session.phase(), Phase::Listing);
+        assert!(!session.busy(), "a fresh session must not report busy");
     }
 
     #[test]

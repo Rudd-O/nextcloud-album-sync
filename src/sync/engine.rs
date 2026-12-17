@@ -80,7 +80,20 @@ impl SyncEngine {
     ) -> Result<Outcome, SyncError> {
         // ---- Phase 1: list the remote album (fatal on error) ----
         progress.set_phase(Phase::Listing);
-        let remote: Vec<RemoteFile> = match self.client.list_album().await {
+        // Cancellation must end the run even while the listing request is
+        // stalled: without the select! the no-data timeout (30 s) would hold
+        // the run up before the cancel check below could fire.
+        let listed = tokio::select! {
+            listed = self.client.list_album() => listed,
+            _ = cancel.cancelled() => {
+                progress.set_phase(Phase::Cancelled);
+                return Ok(Outcome {
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
+        };
+        let remote: Vec<RemoteFile> = match listed {
             Ok(files) => files,
             Err(e) => {
                 let msg = format!("failed to list the album: {e}");

@@ -102,8 +102,8 @@ fn build_ui(app: &Application) {
         "Download a Memories album (shared via public link) to a local folder.",
     ));
     intro.add_css_class("dim");
-    intro.set_halign(gtk::Align::Start);
     intro.set_wrap(true);
+    intro.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     intro.set_xalign(0.0);
 
     let link_label = Label::new(Some("Nextcloud share link:"));
@@ -126,8 +126,8 @@ fn build_ui(app: &Application) {
 
     let error_label = Label::new(Some(""));
     error_label.add_css_class("error");
-    error_label.set_halign(gtk::Align::Start);
     error_label.set_wrap(true);
+    error_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     error_label.set_xalign(0.0);
     error_label.set_visible(false);
 
@@ -135,8 +135,8 @@ fn build_ui(app: &Application) {
         "Paste the share link and select a target folder to enable Synchronize.",
     ));
     hint_label.add_css_class("dim");
-    hint_label.set_halign(gtk::Align::Start);
     hint_label.set_wrap(true);
+    hint_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     hint_label.set_xalign(0.0);
 
     let sync_button = Button::with_label("Synchronize");
@@ -160,22 +160,22 @@ fn build_ui(app: &Application) {
     let progress = ProgressBar::new();
     progress.set_hexpand(true);
     let counts_label = Label::new(Some(""));
-    counts_label.set_halign(gtk::Align::Start);
     counts_label.set_wrap(true);
+    counts_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     counts_label.set_xalign(0.0);
     let rate_label = Label::new(Some(""));
     rate_label.add_css_class("dim");
     rate_label.set_halign(gtk::Align::Start);
     let status_label = Label::new(Some(""));
-    status_label.set_halign(gtk::Align::Start);
     status_label.set_wrap(true);
+    status_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     status_label.set_xalign(0.0);
     let reminder_label = Label::new(Some(
         "Do not exit the app while synchronizing — exiting interrupts the transfer.",
     ));
     reminder_label.add_css_class("dim");
-    reminder_label.set_halign(gtk::Align::Start);
     reminder_label.set_wrap(true);
+    reminder_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     reminder_label.set_xalign(0.0);
     reminder_label.set_visible(false);
 
