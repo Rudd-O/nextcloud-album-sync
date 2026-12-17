@@ -33,6 +33,12 @@ pipeline {
 	agent { label 'master' }
 	options {
 		skipDefaultCheckout()
+		// One agent hosts one of these builds at a time: parallel builds
+		// saturate it (dnf, the ~800 MB SDK download, two Gradle daemons,
+		// two Cargo compilations — the second build's unstash is the first
+		// step to crawl) and race on the origin push, where the build that
+		// finishes second is rejected non-fast-forward.  Queue instead.
+		disableConcurrentBuilds()
 		buildDiscarder(logRotator(numToKeepStr: '50', artifactNumToKeepStr: '1'))
 	}
 	stages {
