@@ -238,8 +238,12 @@ pipeline {
 						fi
 						if [ -n "${RELEASE_TAG:-}" ]; then
 							# SHA form: the tag job's checkout need not carry
-							# a local refs/tags ref.
-							git push "$URL" "$(git rev-parse HEAD):refs/tags/${RELEASE_TAG}"
+							# a local refs/tags ref.  --force: a previous
+							# attempt may have pushed the tag before failing
+							# (this stage runs before Sign); the retry's
+							# commit descends from it, so moving the tag
+							# forward is the re-run-safe repair.
+							git push --force "$URL" "$(git rev-parse HEAD):refs/tags/${RELEASE_TAG}"
 						fi
 					'''
 				}
@@ -276,11 +280,16 @@ pipeline {
 							# Same agent-side provisioning as the build stage (the
 							# sign stage may land on a different executor).
 							./scripts/setup-android.sh
-							BT=""
+							SDK=""
 							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-								[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
+								[ -n "$d" ] && [ -d "$d/build-tools" ] && { SDK="$d"; break; }
 							done
-							[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+							[ -n "$SDK" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+							# apksigner lives under build-tools/<version>/, not at
+							# the SDK root — highest version wins, the same
+							# resolution scripts/build-android.sh uses.
+							BT="$(ls -1d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+							[ -n "$BT" ] || { echo "no build-tools under $SDK" >&2; exit 1; }
 							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
 							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
 							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
