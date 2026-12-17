@@ -43,6 +43,13 @@
 // installs nothing.
 pipeline {
 	agent { label 'master' }
+	environment {
+		// The GitHub repo (owner/name): gh reads GH_REPO natively, so every
+		// gh release command targets it without needing a github remote in
+		// the clone, and the origin push URL is built from it — one source
+		// of truth for the upstream.
+		GH_REPO = "Rudd-O/nextcloud-album-sync"
+	}
 	options {
 		skipDefaultCheckout()
 		// Builds of one job queue instead of running at once: two pushes to
@@ -254,7 +261,7 @@ pipeline {
 			steps {
 				withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
 					sh '''
-						URL="https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git"
+						URL="https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
 						if [ "${BRANCH_NAME:-}" = "master" ]; then
 							git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
 						fi
