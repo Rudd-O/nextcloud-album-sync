@@ -3,6 +3,7 @@ package com.ruddo.nextcloudalbumsync.data
 import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonParser
+import com.ruddo.nextcloudalbumsync.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,8 +16,10 @@ import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
-/** App version reported in the User-Agent header. */
-const val APP_VERSION = "0.1.0"
+/** App version reported in the User-Agent header (from BuildConfig,
+ *  which Gradle fills from the -PappVersion property derived from
+ *  Cargo.toml — the single source of truth). */
+val APP_VERSION = BuildConfig.VERSION_NAME
 
 /** Time to wait for *any* data on a request before giving up (seconds). */
 const val IDLE_TIMEOUT_SECS = 30L

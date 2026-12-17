@@ -3,7 +3,7 @@
 Concise change log. Newest first; a few literal lines per entry.
 Updated on every release (see `AGENTS.md` → Releasing).
 
-## Unreleased
+## 0.2.0 — 2026-12-17
 
 Docs: `SPEC.md` reorganised into the behaviour every version shares
 (*Sync screen*, *Synchronization*) plus per-platform sections (*Desktop

@@ -15,11 +15,14 @@ android {
         // scripts/build-android.sh passes -PappVersion/-PappVersionCode
         // derived from it. The defaults keep plain ./gradlew builds working.
         versionCode = (findProperty("appVersionCode")?.toString() ?: "100").toInt()
-        versionName = findProperty("appVersion")?.toString() ?: "0.1.0"
+        versionName = findProperty("appVersion")?.toString() ?: "0.2.0"
     }
 
     buildFeatures {
         compose = true
+        // Exposes BuildConfig.VERSION_NAME (from versionName above), the
+        // single source of truth for the app version string in code.
+        buildConfig = true
     }
 
     compileOptions {
