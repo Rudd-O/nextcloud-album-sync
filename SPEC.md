@@ -44,7 +44,9 @@ The button "Synchronize" appears below.
 **Share-link rules:** only Memories *album* share links are accepted,
 including Nextcloud installs under a sub-directory
 (`.../index.php/apps/memories/a/<token>`); a missing `https://` scheme is
-tolerated; query strings after the token are ignored.  Files-app public
+tolerated and a plain `http://` link is accepted on every edition (Android
+permits cleartext traffic — see *Android expectations*); query strings
+after the token are ignored.  Files-app public
 link shares (`/s/<token>`) are rejected with a hint explaining the
 difference.  Empty or unparseable input is rejected with a message.  Expired or
 password-protected links are not supported.
@@ -197,6 +199,10 @@ but file listing and info gathering requests should be fatal (and logged as per 
   picker (`ACTION_OPEN_DOCUMENT_TREE`), and the picker's persistable URI
   grant is what authorizes reading and writing the folder — across app
   restarts.
+* Cleartext HTTP is permitted (`usesCleartextTraffic` in the manifest):
+  the share-link rules accept plain-`http://` album links and the desktop
+  editions honour them, so the platform's default block on cleartext
+  traffic would break parity for http albums.
 * The target folder is a SAF tree, not a filesystem path: listing,
   creating, writing, renaming and deleting go through the document
   provider (`DocumentsContract` / `ContentResolver`).  There is no path

@@ -5,6 +5,11 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+The Android app permits cleartext HTTP like the desktop editions
+(`usesCleartextTraffic`): the share-link parser has always accepted
+plain-http album links, but Android's default network security policy
+rejected them at the socket.
+
 The GTK window opens 400 px tall instead of 640 — the idle content only
 fills ~290 px; the window still grows when a sync adds the progress area.
 `scripts/gtk-e2e.sh` re-measured its click coordinates for the

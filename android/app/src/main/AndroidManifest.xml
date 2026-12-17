@@ -3,10 +3,14 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The desktop editions accept plain-http share links (the parser
+         does not require https); Android's default network security policy
+         blocks cleartext, which would break parity for http albums. -->
     <application
         android:allowBackup="false"
         android:label="Nextcloud Album Sync"
-        android:theme="@style/Theme.NextcloudAlbumSync">
+        android:theme="@style/Theme.NextcloudAlbumSync"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true">
