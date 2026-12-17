@@ -14,7 +14,9 @@ cargo build --release
 ```
 
 Requires a C toolchain and OpenSSL development headers (for TLS):
-`openssl-devel` (Fedora) / `libssl-dev` (Debian/Ubuntu).
+`openssl-devel` (Fedora) / `libssl-dev` (Debian/Ubuntu), plus the GTK4
+development packages for the Linux edition's GTK4 front-end (`gtk4-devel` /
+`libgtk-4-dev`) — gtk4-rs binds against the system GTK4 via pkg-config.
 
 ### Windows x64 (cross-compiled from Linux)
 
@@ -94,10 +96,11 @@ Notes:
 
 ### macOS (native, on a Mac)
 
-Cross-compiling *to* macOS from Linux requires the Apple SDK, so macOS
-binaries are built natively (the release pipeline does this on a macOS CI
-runner). On a Mac with the Xcode command-line tools (`xcode-select
---install`) and rustup:
+Cross-compiling *to* macOS from Linux requires the Apple SDK, and the
+release pipeline deliberately does not build macOS at all: the CI macOS
+runners are in short supply and a release must not gate on them. Mac users
+build natively on their own machines — with the Xcode command-line tools
+(`xcode-select --install`) and rustup:
 
 ```sh
 cargo build --release
@@ -105,8 +108,8 @@ cargo build --release
 ```
 
 TLS resolves to `native-tls → security-framework` (no OpenSSL needed); the
-binary ships unsigned — see README → *Downloading and running* for the
-Gatekeeper notes.
+binary is unsigned and un-notarized — see README → *Downloading and
+running*.
 
 ### Android (APK)
 
@@ -253,10 +256,12 @@ matter.
 
 ```
 src/
-  lib.rs             library core + the `ui` module declaration
-  ui.rs              the single sync screen (egui) + the desktop entry point
-                     (`run_app`)
-  main.rs            thin desktop entry point
+  lib.rs             library core + the target-gated front-end modules
+  session.rs         UI-free sync-session orchestration shared by both
+                     front-ends (worker, progress, cancel, formatting)
+  ui.rs              the sync screen (egui) — Windows and macOS
+  ui_gtk.rs          the sync screen (GTK4) — the Linux edition
+  main.rs            thin desktop entry point (cfg-dispatches the front-end)
   memories/
     link.rs          share-link parsing
     client.rs        Memories public album API client (list + stream)

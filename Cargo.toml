@@ -6,13 +6,22 @@ description = "One-way incremental sync of a Nextcloud Memories album (shared vi
 license = "GPL-3.0-or-later"
 
 [dependencies]
-egui = "0.38.1"
 futures = "0.3.34"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "fs", "io-util", "macros"] }
 url = "2.5.9"
 
+# native-tls: schannel on Windows (pure-Rust bindings + OS trust store, so
+# the Linux -> Windows x64 cross-compile stays self-contained), OpenSSL on
+# Linux.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json", "query", "stream"] }
+
+# The egui/eframe front-end serves Windows and macOS. Linux uses the GTK4
+# front-end instead (native look, native dialogs), so the egui stack is not
+# compiled there at all.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+egui = "0.38.1"
 # glow backend: OpenGL is loaded at runtime (no build-time GL/Vulkan SDK
 # needed), which keeps the Linux -> Windows x64 cross-compile self-contained.
 eframe = { version = "0.38.1", default-features = false, features = [
@@ -28,11 +37,15 @@ eframe = { version = "0.38.1", default-features = false, features = [
 # default platform backends (x11/wayland) are required for the glow backend
 # on Linux. Depending on winit directly unifies those features in.
 winit = "0.30"
-# native-tls: schannel on Windows (pure-Rust bindings + OS trust store, so
-# the Linux -> Windows x64 cross-compile stays self-contained), OpenSSL on
-# Linux.
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json", "query", "stream"] }
 rfd = "0.18.0"
+
+# The GTK4 front-end is the Linux edition (see SPEC.md → Linux
+# expectations). Built against the system GTK4 (pkg-config), so Linux builds
+# need the GTK4 dev packages; Windows/macOS builds never see it.
+[target.'cfg(target_os = "linux")'.dependencies]
+# v4_10: the FileDialog (native folder picker) API; the system GTK4 on any
+# mainstream desktop is >= 4.10.
+gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
 
 [profile.release]
 opt-level = "z"

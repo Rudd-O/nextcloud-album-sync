@@ -1,11 +1,12 @@
 # Nextcloud album sync: specification
 
-This application is a single-window cross-platform application: on the
-desktops (Windows / Linux / macOS) a Rust + egui binary; on Android a
-native Kotlin + Jetpack Compose app (Material 3) built from the `android/`
-Gradle project. Both perform the same one-way *incremental* synchronization
-of a Nextcloud Memories album (shared to the user as a hyperlink) into a
-local folder.
+This application is a single-window cross-platform application: on Windows
+and macOS a Rust + egui binary, on Linux a Rust + GTK4 (`gtk4-rs`) binary
+with native widgets and theming; on Android a native Kotlin + Jetpack
+Compose app (Material 3) built from the `android/` Gradle project. All
+editions perform the same one-way *incremental* synchronization of a
+Nextcloud Memories album (shared to the user as a hyperlink) into a local
+folder.
 
 The goal of the application is to facilitate the one-way *incremental* synchronization
 of a Nextcloud Memories album (shared to the user as a hyperlink) from the remote server
@@ -16,16 +17,16 @@ compiled for that architecture, a Rust compiled EXE that will run on Windows x64
 when compiled for that architecture, or a Rust compiled binary that will run on
 macOS (Apple Silicon and Intel) when compiled for those architectures.  It should
 be possible to cross-compile the binary on Linux to target Windows so I can ship
-test binaries to my users.  The macOS binaries are built natively on macOS CI
-runners and ship unsigned and un-notarized (see README.md → Downloading and
-running).  The Android APK is built with Gradle on Linux CI runners and ships
-signed with a self-made key for sideloading (see README.md → Downloading and
-running).
+test binaries to my users.  macOS gets no prebuilt binaries: the CI macOS
+runners are in short supply and a release must not gate on them; Mac users
+build from source (see README.md → Building from source).  The Android APK
+is built with Gradle on Linux CI runners and ships signed with a self-made
+key for sideloading (see README.md → Downloading and running).
 
 The specification is organized as the behavior and function every version
 shares — *Sync screen* and *Synchronization* — followed by the
-platform-specific expectations, *Desktop expectations* and *Android
-expectations*.
+platform-specific expectations: *Windows and macOS expectations (egui
+edition)*, *Linux expectations (GTK4 edition)* and *Android expectations*.
 
 ## Sync screen (all platforms)
 
@@ -128,11 +129,12 @@ app should move on).
 Sync *download* errors are not fatal, and they should not interrupt the whole download process,
 but file listing and info gathering requests should be fatal (and logged as per the previous section).
 
-## Desktop expectations (Windows / Linux / macOS)
+## Windows and macOS expectations (egui edition)
 
 * The app is a Rust + egui binary (eframe, glow backend; TLS via
   `native-tls` — schannel on Windows, OpenSSL on Linux, OS trust stores);
-  it keeps the egui default visuals.
+  it keeps the egui default visuals (a native-look restyle was discussed
+  and deferred).
 * The target folder is picked with the native directory dialog and is *not*
   remembered between runs — it is chosen again every run.
 * While a sync runs the Synchronize button is hidden and the progress area
@@ -144,6 +146,27 @@ but file listing and info gathering requests should be fatal (and logged as per 
 * Cancellation is closing the window: the entry point interrupts the running
   sync, waits a bounded grace period (5 s) for the worker to abort
   in-flight downloads and remove partial temp files, then exits.
+
+## Linux expectations (GTK4 edition)
+
+* The app is a Rust + GTK4 (`gtk4-rs`) binary built against the system
+  GTK4: Linux builds need the GTK4 development packages, and the shipped
+  binary needs the GTK4 runtime libraries (mainstream desktops ship them).
+* Native widgets, fonts and theming: the UI follows the system light/dark
+  setting automatically, and the target folder is picked with the native
+  GTK folder dialog.
+* The target folder is *not* remembered between runs — it is chosen again
+  every run, as on the egui editions.
+* Progress: a bar (pulsing while listing) with the file and byte counts,
+  the transfer rate and the ETA as labels below it; errors appear in a
+  bounded-height scrollable list below that.
+* While a sync runs a Cancel button and a reminder that exiting interrupts
+  the transfer are shown; closing the window cancels with the same bounded
+  grace period (5 s) as the egui editions.
+* The layout is a single vertical column, so the window stays usable at
+  narrow sizes.
+* Sync behaviour is shared with the egui editions through the `session`
+  module: the front-ends differ in widgets, never in behaviour.
 
 ## Android expectations
 

@@ -71,11 +71,13 @@ system CA store (see `Developer.md`).
 ## Standards
 
 - The core modules (`memories`, `storage`, `sync`, `sanitize`, `local`)
-  stay UI-free and testable without a display; the egui front end
-  (`src/ui.rs`) lives in the library crate (historical: the Android
-  cdylib) and the desktop binary is a thin wrapper around it. The
-  Kotlin app ports the core behaviour 1:1 and must keep its JVM tests
-  green (`cd android && ./gradlew testDebugUnitTest`).
+  and the `session` orchestration stay UI-free and testable without a
+  display; the front ends live in the library crate (historical: the
+  Android cdylib) and the desktop binary is a thin wrapper around it:
+  `src/ui.rs` (egui) serves Windows/macOS, `src/ui_gtk.rs` (GTK4) is the
+  Linux edition, and both drive the same `session`. The Kotlin app ports
+  the core behaviour 1:1 and must keep its JVM tests green
+  (`cd android && ./gradlew testDebugUnitTest`).
 - Progress state is atomic (`SyncProgress`) so the UI thread never blocks
   on the sync worker; in-flight bytes are tracked per download with an
   RAII guard.
@@ -108,7 +110,9 @@ Generally you will be using the following loop:
 2. `cargo clippy --all-targets` — keep it warning-free.
 3. Build what you touched: `cargo build --release`, and — when build,
    TLS or linker-affecting code changes — the other desktop targets too:
-   `cargo build --release --target x86_64-pc-windows-gnu`. For the
+   `cargo build --release --target x86_64-pc-windows-gnu`. Linux builds
+   additionally need the GTK4 development packages (`libgtk-4-dev` /
+   `gtk4-devel`): the Linux edition is the GTK4 front-end. For the
    Android app: `cd android && ./gradlew testDebugUnitTest
    assembleDebug` (needs a JDK 17+; `./scripts/build-android.sh` builds
    the signed release APK).
@@ -151,21 +155,18 @@ reset with `waydroid show-full-ui`.
 5. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
    Use regular tag, not annotated one.
 6. Push to origin `master` and the tags. Pushing the tag triggers
-   `.github/workflows/release.yml`, which builds the Linux (native),
-   Windows (cross-compiled), macOS (native, Apple Silicon + Intel) and
-   Android (universal APK) release binaries and attaches them — as
-   `nextcloud-album-sync-<version>-linux-x86_64`,
-   `nextcloud-album-sync-<version>-windows-x86_64.exe`,
-   `nextcloud-album-sync-<version>-macos-arm64`,
-   `nextcloud-album-sync-<version>-macos-x86_64` and
-   `nextcloud-album-sync-<version>-android.apk` — to the GitHub
-   release of the tag. The workflow is re-run safe (it creates the
-   release when missing and re-uploads with `--clobber`) and accepts a
-   `workflow_dispatch` tag input, so tags cut before the workflow existed
-   can still be released. For upgrade-compatible Android releases, add
-   the `ANDROID_KEYSTORE_BASE64` + `ANDROID_KEYSTORE_PASS` repo secrets
-   (a stable signing key); without them CI self-signs per run and
-   sideload users must reinstall on update.
+   `.github/workflows/release.yml`, which builds the three supported
+   editions — Linux (native, the GTK4 edition), Windows (cross-compiled,
+   the egui edition) and Android (universal APK) — in parallel, and
+   publishes a single GitHub release only once all of them succeeded (no
+   macOS: the CI macOS runners are in short supply and a release must not
+   gate on them; Mac users build from source). The release is re-run safe
+   (it creates the release when missing and re-uploads with `--clobber`)
+   and accepts a `workflow_dispatch` tag input, so tags cut before the
+   workflow existed can still be released. For upgrade-compatible Android
+   releases, add the `ANDROID_KEYSTORE_BASE64` + `ANDROID_KEYSTORE_PASS`
+   repo secrets (a stable signing key); without them CI self-signs per
+   run and sideload users must reinstall on update.
 7. Release notes: the `## <version>` section of `CHANGES.md` becomes the
    release notes; the workflow falls back to a literal "Release <tag>."
    line when the section is missing.

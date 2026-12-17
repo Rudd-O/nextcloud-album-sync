@@ -3,6 +3,21 @@
 Concise change log. Newest first; a few literal lines per entry.
 Updated on every release (see `AGENTS.md` → Releasing).
 
+## Unreleased
+
+Linux: new GTK4 (gtk4-rs) edition — native widgets, fonts and theming and
+a native folder picker; the sync behaviour is shared with the egui
+editions through the new UI-free `session` module. The egui front-end now
+serves Windows and macOS only.
+
+Release: the pipeline builds Linux, Windows and Android in parallel and
+publishes a single release only once all three succeeded; macOS is no
+longer built (CI runner shortage — build from source instead).
+
+Docs: SPEC.md gained a *Linux expectations (GTK4 edition)* section;
+README, Developer.md and AGENTS.md updated for the edition split, the
+dropped macOS binaries and the publish-last pipeline.
+
 ## 0.2.0 — 2026-12-17
 
 Docs: `SPEC.md` reorganised into the behaviour every version shares

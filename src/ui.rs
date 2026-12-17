@@ -1,26 +1,16 @@
-//! The single sync screen of the application (egui front-end) and the app
-//! entry points.
+//! The single sync screen of the application — egui front-end, used on
+//! Windows and macOS (the Linux edition is the GTK4 front-end in
+//! `ui_gtk.rs`). Both front-ends drive the shared [`Session`] orchestration;
+//! this module is only the view plus the window plumbing.
 //!
 //! The desktop binary (`src/main.rs`) is a thin wrapper around [`run_app`].
 //! The Android app is a separate pure-Kotlin project under `android/`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
-use crate::memories::{MemoriesClient, parse_share_link};
-use crate::storage::SharedFileSystem;
-use crate::storage::{FileSystem, NativeFs};
-use crate::sync::cancel::{CancelSender, cancel_channel};
-use crate::sync::engine::{Outcome, SyncEngine};
-use crate::sync::progress::{Phase, ProgressSnapshot, SyncProgress};
-
-/// How long the entry point waits for the sync worker to shut down after the
-/// window was closed. In-flight downloads are interrupted immediately by the
-/// cancel signal; this is only a safety net (e.g. a local disk write in
-/// progress).
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+use crate::session::{self, RunningSync, Session};
+use crate::storage::NativeFs;
+use crate::sync::progress::Phase;
 
 /// Runs the window to completion, then interrupts any running sync and waits
 /// (bounded) for the worker to clean up.
@@ -43,25 +33,10 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
         .unwrap_or_else(|e| e.into_inner())
         .take();
     if let Some(running) = running {
-        running.cancel.cancel();
-        // Wait (bounded) for the worker to abort in-flight downloads and
-        // remove partial temp files.
-        let deadline = Instant::now() + SHUTDOWN_GRACE;
-        while !running.finished.load(SeqCst) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        session::wait_for_shutdown(running);
     }
 
     result
-}
-
-/// Handle to a running sync, published to the entry point (`run_app`) so
-/// that closing the window can interrupt all tasks and exit cleanly.
-pub struct RunningSync {
-    /// Signals the sync worker to abort.
-    pub cancel: CancelSender,
-    /// Set by the worker thread once it has fully shut down.
-    pub finished: Arc<AtomicBool>,
 }
 
 /// Which screen is shown. The app has exactly one screen (the sync screen);
@@ -73,41 +48,15 @@ enum Screen {
 }
 
 pub struct SyncApp {
-    share_url: String,
-    /// The sync target: a native folder picked with the native dialog.
-    target: Option<SharedFileSystem>,
-    /// Cached human-readable description of the target (never re-fetched
-    /// per frame).
-    target_desc: Option<String>,
-    input_error: Option<String>,
+    session: Session,
     screen: Screen,
-
-    /// Live progress state, shared with the sync worker thread.
-    progress: Arc<SyncProgress>,
-    /// Receiver for the worker's final outcome.
-    outcome_rx: Option<mpsc::Receiver<Result<Outcome, String>>>,
-    /// Filled once the outcome arrived.
-    outcome: Option<Outcome>,
-    /// Smoothed transfer-rate estimate, sampled from the progress counters.
-    rate: TransferRate,
-
-    /// Shared with `main` for shutdown-on-close.
-    shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>,
 }
 
 impl SyncApp {
     pub fn new(shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>) -> Self {
         Self {
-            share_url: String::new(),
-            target: None,
-            target_desc: None,
-            input_error: None,
+            session: Session::new(shutdown),
             screen: Screen::Input,
-            progress: Arc::new(SyncProgress::new()),
-            outcome_rx: None,
-            outcome: None,
-            rate: TransferRate::default(),
-            shutdown,
         }
     }
 
@@ -118,119 +67,18 @@ impl SyncApp {
             .pick_folder()
         {
             match NativeFs::new(dir) {
-                Ok(fs) => {
-                    self.target_desc = Some(fs.describe());
-                    self.target = Some(Arc::new(fs));
-                    self.input_error = None;
-                }
-                Err(e) => self.input_error = Some(e),
+                Ok(fs) => self.session.set_target(fs),
+                Err(e) => self.session.set_input_error(e),
             }
         }
     }
 
-    /// Validates the inputs and starts the sync on a worker thread.
+    /// Validates the inputs and starts the sync; swaps to the progress state
+    /// once it did start.
     fn start_sync(&mut self) {
-        self.input_error = None;
-
-        // 1. The pasted share link.
-        let link = match parse_share_link(&self.share_url) {
-            Ok(link) => link,
-            Err(e) => {
-                self.input_error = Some(e.to_string());
-                return;
-            }
-        };
-
-        // 2. The sync target — selected, and still usable?
-        let Some(target) = self.target.clone() else {
-            self.input_error = Some("Please select a target folder for synchronization.".into());
-            return;
-        };
-        if let Err(e) = target.validate() {
-            self.input_error = Some(format!("Target folder is not usable: {e}"));
-            return;
-        }
-
-        let client = match MemoriesClient::new(&link.base_url, &link.token) {
-            Ok(client) => client,
-            Err(e) => {
-                self.input_error = Some(format!("Cannot reach the server: {e}"));
-                return;
-            }
-        };
-
-        let engine = SyncEngine::new(client, target);
-        let progress = Arc::new(SyncProgress::new());
-        self.progress = Arc::clone(&progress);
-
-        let (cancel_tx, cancel_rx) = cancel_channel();
-        let finished = Arc::new(AtomicBool::new(false));
-        let finished_for_worker = Arc::clone(&finished);
-        let (tx, rx) = mpsc::channel();
-
-        // The worker owns its own tokio runtime; the UI thread never blocks.
-        let spawned = std::thread::Builder::new()
-            .name("sync-worker".into())
-            .spawn(move || {
-                let outcome = match tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                {
-                    Ok(rt) => rt
-                        .block_on(engine.run(progress, cancel_rx))
-                        .map_err(|e| e.to_string()),
-                    Err(e) => Err(format!("cannot start the async runtime: {e}")),
-                };
-                let _ = tx.send(outcome);
-                finished_for_worker.store(true, SeqCst);
-            });
-
-        match spawned {
-            Ok(_) => {}
-            Err(e) => {
-                self.input_error = Some(format!("Cannot start the sync worker: {e}"));
-                return;
-            }
-        }
-
-        // Publish to `main` so closing the window interrupts the sync.
-        *self.shutdown.lock().unwrap_or_else(|e| e.into_inner()) = Some(RunningSync {
-            cancel: cancel_tx,
-            finished,
-        });
-
-        self.outcome_rx = Some(rx);
-        self.outcome = None;
-        self.rate.clear();
-        self.screen = Screen::Sync;
-    }
-
-    /// Picks up the worker's final outcome, if it arrived.
-    fn poll_outcome(&mut self) {
-        let Some(rx) = self.outcome_rx.as_ref() else {
-            return;
-        };
-        match rx.try_recv() {
-            Ok(Ok(outcome)) => {
-                self.outcome = Some(outcome);
-                self.outcome_rx = None;
-            }
-            Ok(Err(msg)) => {
-                // Fatal failure already logged + phase set by the engine;
-                // this is only a belt-and-braces message.
-                self.progress.log_error(format!("sync aborted: {msg}"));
-                self.progress.set_phase(Phase::Failed);
-                self.outcome_rx = None;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                // The worker thread died without reporting (e.g. panic).
-                self.progress
-                    .log_error("the sync worker stopped unexpectedly".to_string());
-                self.progress.set_phase(Phase::Failed);
-                self.outcome_rx = None;
-            }
+        self.session.start();
+        if self.session.started() {
+            self.screen = Screen::Sync;
         }
     }
 }
@@ -242,22 +90,12 @@ impl eframe::App for SyncApp {
     /// Runs before every UI pass (also while the window is hidden): poll the
     /// worker and keep repainting while a sync is in flight.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_outcome();
-        if self.screen == Screen::Sync {
-            let phase = self.progress.phase();
-            if phase == Phase::Listing || phase == Phase::Downloading {
-                // Keeps the bar moving at least a few times per second while
-                // a sync is in flight (the 150 ms repaint cadence is what
-                // turns live progress counters into visible motion).
-                ctx.request_repaint_after(Duration::from_millis(150));
-            }
-            if phase == Phase::Downloading {
-                // Sample the transfer rate every logic pass, even while the
-                // window is hidden.
-                let snap = self.progress.snapshot();
-                let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
-                self.rate.sample(std::time::Instant::now(), live);
-            }
+        self.session.poll();
+        if self.screen == Screen::Sync && self.session.busy() {
+            // Keeps the bar moving at least a few times per second while a
+            // sync is in flight (the 150 ms repaint cadence is what turns
+            // live progress counters into visible motion).
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
 
@@ -292,7 +130,7 @@ impl SyncApp {
         // Field 1: the share link.
         ui.label("Nextcloud share link:");
         ui.add(
-            egui::TextEdit::singleline(&mut self.share_url)
+            egui::TextEdit::singleline(self.session.share_url_mut())
                 .hint_text("https://cloud.example.com/apps/memories/a/…"),
         );
         ui.add_space(10.0);
@@ -300,7 +138,7 @@ impl SyncApp {
         // Field 2: the target folder, picked with the native dialog.
         ui.label("Target folder for synchronization:");
         ui.horizontal(|ui| {
-            let label = if self.target.is_some() {
+            let label = if self.session.target_desc().is_some() {
                 "Change folder…"
             } else {
                 "Choose folder…"
@@ -308,9 +146,9 @@ impl SyncApp {
             if ui.button(label).clicked() {
                 self.pick_target_folder();
             }
-            match &self.target_desc {
+            match self.session.target_desc() {
                 Some(desc) => {
-                    ui.label(egui::RichText::new(desc.clone()).monospace());
+                    ui.label(egui::RichText::new(desc.to_string()).monospace());
                 }
                 None => {
                     ui.weak("no folder selected");
@@ -319,16 +157,16 @@ impl SyncApp {
         });
         ui.add_space(18.0);
 
-        if let Some(err) = &self.input_error {
+        if let Some(err) = self.session.input_error() {
             ui.colored_label(egui::Color32::from_rgb(220, 60, 50), err);
             ui.add_space(8.0);
         }
 
         // The button; hidden as soon as the sync starts. It stays disabled
         // until both required inputs are present, so a sync can neither be
-        // started nor even attempted without them. (start_sync() re-validates
-        // on click as a backstop, e.g. a folder deleted after selection.)
-        let ready = self.sync_inputs_ready();
+        // started nor even attempted without them. (start() re-validates on
+        // click as a backstop, e.g. a folder deleted after selection.)
+        let ready = self.session.inputs_ready();
         if !ready {
             ui.weak(
                 "Paste the share link and select a target folder to enable Synchronize.",
@@ -345,16 +183,10 @@ impl SyncApp {
         }
     }
 
-    /// Whether both required inputs are present — the enable gate for the
-    /// Synchronize button.
-    fn sync_inputs_ready(&self) -> bool {
-        self.target.is_some() && !self.share_url.trim().is_empty()
-    }
-
     /// The progress state: progress bar (where the button was), labels and
     /// the error text box.
     fn ui_sync(&mut self, ui: &mut egui::Ui) {
-        let snap = self.progress.snapshot();
+        let snap = self.session.snapshot();
 
         match snap.phase {
             Phase::Listing => {
@@ -366,14 +198,18 @@ impl SyncApp {
                 );
             }
             Phase::Downloading => {
-                let fraction = progress_fraction(&snap);
+                let fraction = session::progress_fraction(&snap);
                 // Percentage, transfer rate and ETA inside the bar.
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .animate(fraction < 1.0)
-                        .text(progress_bar_text(fraction, self.rate.current(), &snap)),
+                        .text(session::progress_bar_text(
+                            fraction,
+                            self.session.rate(),
+                            &snap,
+                        )),
                 );
-                ui.label(downloading_label(&snap));
+                ui.label(session::downloading_label(&snap));
             }
             Phase::Finished => {
                 // 100% and clearly finished: no animation.
@@ -386,9 +222,9 @@ impl SyncApp {
                 let mut msg = format!(
                     "Download finished — {} file(s), {} total.",
                     snap.total_files,
-                    fmt_bytes(snap.total_bytes)
+                    session::fmt_bytes(snap.total_bytes)
                 );
-                if let Some(o) = &self.outcome {
+                if let Some(o) = self.session.outcome() {
                     msg += &format!(
                         " {} file(s) downloaded this run.",
                         o.downloaded_files
@@ -403,17 +239,16 @@ impl SyncApp {
                 ui.label(msg);
             }
             Phase::Failed => {
-                let fraction = progress_fraction(&snap);
+                let fraction = session::progress_fraction(&snap);
                 ui.add(
                     egui::ProgressBar::new(fraction)
                         .animate(false)
-                        .fill(egui::Color32::from_rgb(220, 60, 50))
-                        .show_percentage(),
+                        .fill(egui::Color32::from_rgb(220, 60, 50)),
                 );
                 ui.label("Sync failed — see the error log below.");
             }
             Phase::Cancelled => {
-                ui.add(egui::ProgressBar::new(progress_fraction(&snap)).animate(false));
+                ui.add(egui::ProgressBar::new(session::progress_fraction(&snap)).animate(false));
                 ui.label("Cancelling…");
             }
         }
@@ -432,335 +267,5 @@ impl SyncApp {
                     });
             });
         }
-    }
-}
-
-/// Progress fraction: album bytes already present *or in flight* over total
-/// album bytes (falling back to file counts when the server reported no
-/// sizes at all). Including in-flight bytes is what keeps the bar moving
-/// during large downloads instead of freezing until a file completes.
-fn progress_fraction(snap: &ProgressSnapshot) -> f32 {
-    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
-    if snap.total_bytes > 0 {
-        (live as f64 / snap.total_bytes as f64) as f32
-    } else if snap.total_files > 0 {
-        (snap.done_files as f64 / snap.total_files as f64) as f32
-    } else {
-        1.0
-    }
-}
-
-fn downloading_label(snap: &ProgressSnapshot) -> String {
-    let remaining = snap.total_files.saturating_sub(snap.done_files);
-    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
-    format!(
-        "{} / {} file(s) synced — {} / {} received ({} file(s) to go)",
-        snap.done_files,
-        snap.total_files,
-        fmt_bytes(live),
-        fmt_bytes(snap.total_bytes),
-        remaining
-    )
-}
-
-/// Sliding-window transfer-rate estimator: an exponential moving average
-/// over samples of the *live* byte counter (done + in-flight), sampled by
-/// the UI thread. The time-constant filter smooths out per-chunk jitter
-/// while still reacting within a second or two.
-#[derive(Debug, Default)]
-struct TransferRate {
-    last_sample: Option<(std::time::Instant, u64)>,
-    ema: f64,
-}
-
-impl TransferRate {
-    /// Time constant of the moving average, in seconds.
-    const TAU_SECS: f64 = 2.0;
-
-    /// Feeds one sample of the live byte total and returns the current
-    /// smoothed rate in bytes/second.
-    fn sample(&mut self, now: std::time::Instant, total_bytes: u64) -> f64 {
-        let Some((prev_time, prev_total)) = self.last_sample.replace((now, total_bytes)) else {
-            // First sample only primes the window.
-            return self.ema;
-        };
-        let dt = now.duration_since(prev_time).as_secs_f64();
-        if dt <= f64::EPSILON {
-            return self.ema;
-        }
-        let instant = total_bytes.saturating_sub(prev_total) as f64 / dt;
-        let alpha = dt / (dt + Self::TAU_SECS);
-        self.ema += alpha * (instant - self.ema);
-        self.ema
-    }
-
-    /// Current smoothed rate in bytes/second.
-    fn current(&self) -> f64 {
-        self.ema
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
-
-/// Human-readable transfer rate.
-fn fmt_rate(bytes_per_sec: f64) -> String {
-    const UNITS: [&str; 5] = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
-    if bytes_per_sec.is_nan() || bytes_per_sec <= 0.0 {
-        return "0 B/s".to_string();
-    }
-    let mut value = bytes_per_sec;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-/// Text drawn inside the progress bar: percentage, transfer rate, and —
-/// once a positive rate has been measured and bytes remain — the ETA.
-fn progress_bar_text(fraction: f32, rate: f64, snap: &ProgressSnapshot) -> String {
-    let mut text = format!("{:.0}% · {}", fraction * 100.0, fmt_rate(rate));
-    // A zero ETA (everything already received) is not worth showing.
-    if let Some(eta) = eta_secs(snap, rate).filter(|eta| *eta > 0.0) {
-        text += &format!(" · ETA {}", fmt_eta(eta));
-    }
-    text
-}
-
-/// Estimated seconds until the remaining bytes arrive at the current rate,
-/// when that can be estimated at all: the server must have reported sizes,
-/// and the rate must be finite and positive (an EMA that has not yet seen
-/// traffic is 0 and cannot project anything).
-fn eta_secs(snap: &ProgressSnapshot, rate: f64) -> Option<f64> {
-    if snap.total_bytes == 0 || !rate.is_finite() || rate <= 0.0 {
-        return None;
-    }
-    let live = snap.done_bytes.saturating_add(snap.inflight_bytes);
-    let remaining = snap.total_bytes.saturating_sub(live);
-    Some(remaining as f64 / rate)
-}
-
-/// Human-readable ETA: `45s`, `12m30s`, `1h05m`.
-fn fmt_eta(total_secs: f64) -> String {
-    if !total_secs.is_finite() || total_secs <= 0.0 {
-        return "0s".to_string();
-    }
-    let secs = total_secs.round() as u64;
-    let (hours, minutes, secs) = (secs / 3600, (secs % 3600) / 60, secs % 60);
-    if hours > 0 {
-        format!("{hours}h{minutes:02}m")
-    } else if minutes > 0 {
-        format!("{minutes}m{secs:02}s")
-    } else {
-        format!("{secs}s")
-    }
-}
-
-/// Human-readable byte count.
-fn fmt_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::storage::NativeFs;
-
-    #[test]
-    fn byte_formatting() {
-        assert_eq!(fmt_bytes(0), "0 B");
-        assert_eq!(fmt_bytes(512), "512 B");
-        assert_eq!(fmt_bytes(1024), "1.0 KiB");
-        assert_eq!(fmt_bytes(1536), "1.5 KiB");
-        assert_eq!(fmt_bytes(5 * 1024 * 1024), "5.0 MiB");
-        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024 + 512 * 1024 * 1024), "3.5 GiB");
-    }
-
-    #[test]
-    fn progress_fraction_edge_cases() {
-        let mut snap = ProgressSnapshot {
-            phase: Phase::Downloading,
-            total_files: 0,
-            total_bytes: 0,
-            done_files: 0,
-            done_bytes: 0,
-            inflight_bytes: 0,
-            errors: vec![],
-        };
-        // Empty album: nothing to do, show full.
-        assert_eq!(progress_fraction(&snap), 1.0);
-        snap.total_files = 3;
-        snap.total_bytes = 300;
-        snap.done_files = 1;
-        snap.done_bytes = 100;
-        assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
-        // In-flight bytes count towards the bar while downloading.
-        snap.inflight_bytes = 50;
-        assert!((progress_fraction(&snap) - 0.5).abs() < 1e-6);
-        snap.inflight_bytes = 0;
-        // No sizes reported: fall back to file counts.
-        snap.total_bytes = 0;
-        assert!((progress_fraction(&snap) - 1.0 / 3.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn downloading_label_mentions_all_counts() {
-        let snap = ProgressSnapshot {
-            phase: Phase::Downloading,
-            total_files: 10,
-            total_bytes: 1000,
-            done_files: 4,
-            done_bytes: 400,
-            inflight_bytes: 100,
-            errors: vec![],
-        };
-        let label = downloading_label(&snap);
-        assert!(label.contains("4 / 10"));
-        // Live bytes = done + in-flight.
-        assert!(label.contains("500 B / 1000 B"));
-        assert!(label.contains("6 file(s) to go"));
-    }
-
-    #[test]
-    fn synchronize_button_gate() {
-        let app = SyncApp::new(Arc::new(std::sync::Mutex::new(None)));
-        assert!(!app.sync_inputs_ready(), "nothing entered yet");
-
-        let mut app = app;
-        app.share_url = "   ".to_string();
-        assert!(!app.sync_inputs_ready(), "whitespace is not a link");
-        app.share_url = "https://cloud.example.com/apps/memories/a/tok".to_string();
-        assert!(!app.sync_inputs_ready(), "still no target folder");
-        app.target = Some(Arc::new(NativeFs::new(std::env::temp_dir()).unwrap()));
-        assert!(app.sync_inputs_ready(), "both inputs present");
-    }
-
-    #[test]
-    fn transfer_rate_converges_and_decays() {
-        let mut rate = TransferRate::default();
-        let t0 = std::time::Instant::now();
-        // First sample only primes the estimator.
-        assert_eq!(rate.sample(t0, 0), 0.0);
-
-        // A steady 1000 B/s.
-        let mut now = t0;
-        let mut bytes = 0u64;
-        for i in 1..=40 {
-            now = t0 + std::time::Duration::from_millis(i * 100);
-            bytes += 100;
-            rate.sample(now, bytes);
-        }
-        let steady = rate.sample(
-            now + std::time::Duration::from_millis(100),
-            bytes + 10,
-        );
-        assert!(
-            (500.0..1500.0).contains(&steady),
-            "expected ~1000 B/s, got {steady}"
-        );
-
-        // A stall (no new bytes) must decay the estimate towards zero.
-        let mut stalled = steady;
-        let mut t = now;
-        for _ in 0..50 {
-            t += std::time::Duration::from_millis(200);
-            stalled = rate.sample(t, bytes + 10);
-        }
-        assert!(
-            stalled < steady / 2.0,
-            "rate should decay when nothing arrives: {stalled}"
-        );
-
-        rate.clear();
-        assert_eq!(rate.sample(t, bytes), 0.0);
-    }
-
-    #[test]
-    fn rate_formatting() {
-        assert_eq!(fmt_rate(0.0), "0 B/s");
-        assert_eq!(fmt_rate(512.0), "512.0 B/s");
-        assert_eq!(fmt_rate(1024.0), "1.0 KiB/s");
-        assert_eq!(fmt_rate(12.5 * 1024.0 * 1024.0), "12.5 MiB/s");
-        assert_eq!(fmt_rate(f64::NAN), "0 B/s");
-    }
-
-    #[test]
-    fn eta_formatting() {
-        assert_eq!(fmt_eta(0.0), "0s");
-        assert_eq!(fmt_eta(0.4), "0s"); // rounds down
-        assert_eq!(fmt_eta(45.0), "45s");
-        assert_eq!(fmt_eta(59.6), "1m00s"); // rounds up to a minute
-        assert_eq!(fmt_eta(12.0 * 60.0 + 30.0), "12m30s");
-        assert_eq!(fmt_eta(3600.0), "1h00m");
-        assert_eq!(fmt_eta(3600.0 + 5.0 * 60.0), "1h05m");
-        assert_eq!(fmt_eta(25.0 * 3600.0 + 61.0), "25h01m");
-        assert_eq!(fmt_eta(f64::NAN), "0s");
-        assert_eq!(fmt_eta(f64::INFINITY), "0s");
-    }
-
-    #[test]
-    fn eta_secs_guards_and_math() {
-        let snap = ProgressSnapshot {
-            phase: Phase::Downloading,
-            total_files: 10,
-            total_bytes: 1000,
-            done_files: 4,
-            done_bytes: 400,
-            inflight_bytes: 100,
-            errors: vec![],
-        };
-        // 500 bytes remaining at 100 B/s -> 5 s.
-        assert_eq!(eta_secs(&snap, 100.0), Some(5.0));
-        // In-flight bytes count as received when computing the remainder.
-        let mut snap = snap;
-        snap.inflight_bytes = 500;
-        assert_eq!(eta_secs(&snap, 100.0), Some(1.0));
-        snap.inflight_bytes = 0;
-        // No sizes reported -> nothing to project.
-        snap.total_bytes = 0;
-        assert_eq!(eta_secs(&snap, 100.0), None);
-        snap.total_bytes = 1000;
-        // No measurable rate yet -> nothing to project.
-        assert_eq!(eta_secs(&snap, 0.0), None);
-        assert_eq!(eta_secs(&snap, f64::NAN), None);
-        assert_eq!(eta_secs(&snap, f64::INFINITY), None);
-    }
-
-    #[test]
-    fn progress_bar_text_composition() {
-        let snap = ProgressSnapshot {
-            phase: Phase::Downloading,
-            total_files: 10,
-            total_bytes: 1000,
-            done_files: 4,
-            done_bytes: 400,
-            inflight_bytes: 100,
-            errors: vec![],
-        };
-        // 50% at 100 B/s with 500 B to go -> ETA 5 s.
-        assert_eq!(
-            progress_bar_text(0.5, 100.0, &snap),
-            "50% · 100.0 B/s · ETA 5s"
-        );
-        // Before any rate is measured there is no ETA yet.
-        assert_eq!(progress_bar_text(0.5, 0.0, &snap), "50% · 0 B/s");
-        // Nothing left to wait for: no ETA.
-        let mut done = snap;
-        done.done_bytes = 900;
-        done.inflight_bytes = 100;
-        assert_eq!(progress_bar_text(1.0, 100.0, &done), "100% · 100.0 B/s");
     }
 }

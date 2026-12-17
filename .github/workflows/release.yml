@@ -1,17 +1,20 @@
-# Release: build the Linux (native), Windows (cross-compiled), macOS
-# (native, Apple Silicon + Intel) binaries and the Android APK (universal
-# — the pure-Kotlin app under android/), and publish them as assets of a
-# GitHub release — the artifacts users install (README.md → Downloading
-# and running). Triggered by a version
-# tag push
-# (v<major>.<minor>.<micro>), or manually via workflow_dispatch with the
-# tag as an input: the workflow definition runs from the default branch
-# while the code is checked out from the tag, so even tags cut before this
-# workflow existed can be released that way (GitHub only dispatches a ref
-# whose own copy of the workflow declares the trigger). Simpler than the
-# full app-store flows (e.g. pulsejet/memories): no signing, no store
-# upload. No tests here — the Test workflow covers the code; this one
-# only packages and releases.
+# Release: build the three supported editions — Linux (native, the GTK4
+# edition), Windows (cross-compiled, the egui edition) and Android (universal
+# APK, the pure-Kotlin app under android/) — in parallel, and publish a
+# single GitHub release only once ALL of them succeeded (the publish job
+# needs every build job). macOS is deliberately not built: the GitHub macOS
+# runners are in short supply and a release must not gate on them; Mac users
+# build from source on their own machines (README.md → Building from
+# source).
+#
+# Triggered by a version tag push (v<major>.<minor>.<micro>), or manually via
+# workflow_dispatch with the tag as an input: the workflow definition runs
+# from the default branch while the code is checked out from the tag, so even
+# tags cut before this workflow existed can be released that way (GitHub only
+# dispatches a ref whose own copy of the workflow declares the trigger).
+# Simpler than the full app-store flows (e.g. pulsejet/memories): no store
+# upload. No tests here — the Test workflow covers the code; this one only
+# packages and releases.
 
 name: Release
 
@@ -30,10 +33,13 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Package and release
+  resolve:
+    name: Resolve the release tag
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
     steps:
       - name: Resolve the release tag
         id: resolve
@@ -52,6 +58,7 @@ jobs:
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +79,55 @@ jobs:
           fi
           echo "app version: ${version}"
 
+  build-linux:
+    name: Build (Linux, native)
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install the GTK4 dev packages
+        # The Linux edition is the GTK4 front-end (gtk4-rs binds against the
+        # system GTK4 via pkg-config).
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev
+
+      - name: Build the Linux binary
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -eu
+          cargo build --release
+          mkdir -p dist
+          cp target/release/nextcloud-album-sync \
+            "dist/nextcloud-album-sync-${VERSION}-linux-x86_64"
+          file dist/*
+
+      - name: Collect the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  build-windows:
+    name: Build (Windows, cross-compiled)
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+
       - name: Set up the cross toolchain
         run: |
           set -eu
@@ -82,143 +138,33 @@ jobs:
             sudo apt-get install -y mingw-w64
           fi
 
-      - name: "Build (Linux native + Windows cross-compiled, release profile)"
+      - name: Build the Windows binary
         env:
-          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -eu
-          cargo build --release
           cargo build --release --target x86_64-pc-windows-gnu
-          version="${TAG#v}"
           mkdir -p dist
-          cp target/release/nextcloud-album-sync \
-            "dist/nextcloud-album-sync-${version}-linux-x86_64"
           cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
-            "dist/nextcloud-album-sync-${version}-windows-x86_64.exe"
+            "dist/nextcloud-album-sync-${VERSION}-windows-x86_64.exe"
           file dist/*
 
-      - name: Publish the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -eu
-          version="${TAG#v}"
-          # Release notes: the CHANGES.md entry for this version (the
-          # curated change log) when one exists; a literal fallback when
-          # there is none.
-          : > release-notes.md
-          if [ -f CHANGES.md ]; then
-            awk -v v="$version" '
-              /^## / { inside = ($2 == v); next }
-              inside
-            ' CHANGES.md > release-notes.md
-          fi
-          if [ ! -s release-notes.md ]; then
-            echo "Release ${TAG}." > release-notes.md
-          fi
-          # Re-run safe: create the release when it is missing, then
-          # (re)upload the assets over any asset of the same name.
-          gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" \
-              --title "$TAG" \
-              --notes-file release-notes.md
-          gh release upload "$TAG" \
-            "dist/nextcloud-album-sync-${version}-linux-x86_64" \
-            "dist/nextcloud-album-sync-${version}-windows-x86_64.exe" \
-            --clobber
-
-  macos:
-    name: Build and upload (macOS)
-    # The `release` job must have created the GitHub release first; this
-    # job only builds the two macOS binaries and uploads them. macOS
-    # binaries are unsigned/un-notarized on purpose (see README.md →
-    # Downloading and running): notarization needs a paid Apple Developer
-    # account and identity submission, which the author declines.
-    needs: release
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - name: Resolve the release tag
-        id: resolve
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          set -eu
-          # Tag push: the pushed tag; manual run: the 'tag' input.
-          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
-          # Same validation as the release job: version tag, valid ref.
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
-            echo "::error::'$tag' is not a version tag (v<major>.<minor>.<micro> expected)"
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Collect the artifact
+        uses: actions/upload-artifact@v4
         with:
-          ref: ${{ steps.resolve.outputs.tag }}
-          persist-credentials: false
+          name: dist-windows
+          path: dist/*
 
-      - name: "Build (macOS, release profile, Apple Silicon + Intel)"
-        env:
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -eu
-          # macos-latest is Apple Silicon; both architectures build with
-          # the runner's own Xcode toolchain — no cross toolchain needed.
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
-          version="${TAG#v}"
-          mkdir -p dist
-          cp target/aarch64-apple-darwin/release/nextcloud-album-sync \
-            "dist/nextcloud-album-sync-${version}-macos-arm64"
-          cp target/x86_64-apple-darwin/release/nextcloud-album-sync \
-            "dist/nextcloud-album-sync-${version}-macos-x86_64"
-          # Evidence: single-arch Mach-O files with the expected arches.
-          lipo -info dist/*
-
-      - name: Upload to the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.resolve.outputs.tag }}
-        run: |
-          set -eu
-          version="${TAG#v}"
-          gh release upload "$TAG" \
-            "dist/nextcloud-album-sync-${version}-macos-arm64" \
-            "dist/nextcloud-album-sync-${version}-macos-x86_64" \
-            --clobber
-
-  android:
-    name: Build and upload (Android)
-    # The `release` job must have created the GitHub release first; this
-    # job only builds the APK and uploads it. The app is a pure-Kotlin
-    # Gradle project (android/): a JDK + the runner's Android SDK, no NDK.
-    needs: release
+  build-android:
+    name: Build (Android, universal APK)
+    needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Resolve the release tag
-        id: resolve
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          set -eu
-          # Tag push: the pushed tag; manual run: the 'tag' input.
-          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
-          # Same validation as the release job: version tag, valid ref.
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git check-ref-format "refs/tags/$tag"; then
-            echo "::error::'$tag' is not a version tag (v<major>.<minor>.<micro> expected)"
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.resolve.outputs.tag }}
+          ref: ${{ needs.resolve.outputs.tag }}
           persist-credentials: false
 
       - name: Set up JDK
@@ -250,18 +196,62 @@ jobs:
           fi
 
       - name: Build the APK
-        # The script reads the version from Cargo.toml (tag-checked
-        # against it by the release job), builds with the Gradle wrapper,
-        # signs and verifies the APK.
+        # The script reads the version from Cargo.toml (tag-checked against
+        # it by the resolve job), builds with the Gradle wrapper, signs and
+        # verifies the APK.
         run: ./scripts/build-android.sh
 
-      - name: Upload to the GitHub release
+      - name: Collect the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          path: dist/*
+
+  publish:
+    name: Publish the release
+    # Runs only when every build job succeeded: the release is cut and
+    # published with all artifacts at once, never with some of them missing.
+    needs: [build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+
+      - name: Collect the built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist/
+          merge-multiple: true
+
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.resolve.outputs.tag }}
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -eu
-          version="${TAG#v}"
-          gh release upload "$TAG" \
-            "dist/nextcloud-album-sync-${version}-android.apk" \
-            --clobber
+          # Release notes: the CHANGES.md entry for this version (the
+          # curated change log) when one exists; a literal fallback when
+          # there is none.
+          : > release-notes.md
+          if [ -f CHANGES.md ]; then
+            awk -v v="${TAG#v}" '
+              /^## / { inside = ($2 == v); next }
+              inside
+            ' CHANGES.md > release-notes.md
+          fi
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${TAG}." > release-notes.md
+          fi
+          # Re-run safe: create the release when it is missing, then
+          # (re)upload the assets over any asset of the same name.
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" \
+               --title "$TAG" \
+               --notes-file release-notes.md
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'

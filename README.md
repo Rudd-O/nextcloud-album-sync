@@ -30,14 +30,16 @@ want the photos and videos to be downloaded to.
 
 ## Downloading and running
 
-Prebuilt binaries for all platforms are attached to every
+Prebuilt binaries are attached to every
 [Release](https://github.com/Rudd-O/nextcloud-album-sync/releases):
 
 * `nextcloud-album-sync-<version>-linux-x86_64` — Linux x64
 * `nextcloud-album-sync-<version>-windows-x86_64.exe` — Windows x64
-* `nextcloud-album-sync-<version>-macos-arm64` — macOS, Apple Silicon (M-series)
-* `nextcloud-album-sync-<version>-macos-x86_64` — macOS, Intel
 * `nextcloud-album-sync-<version>-android.apk` — Android (any architecture)
+
+macOS has no prebuilt binaries: the CI macOS runners are in short supply and
+a release must not gate on them. Build it on your own Mac instead — see
+*Building from source* below and [Developer.md](Developer.md).
 
 There is **no installer** — the app is a single portable binary you can
 run directly: download the asset for your platform and run it.
@@ -59,39 +61,26 @@ chmod +x nextcloud-album-sync-*-linux-x86_64
 ./nextcloud-album-sync-*-linux-x86_64
 ```
 
-The Linux binary is dynamically linked against the system OpenSSL and
-glibc (built on Ubuntu 24.04 / glibc 2.39), so any recent mainstream
-distribution works; it runs under both X11 and Wayland.
+The Linux binary is dynamically linked against the system OpenSSL, glibc
+(built on Ubuntu 24.04 / glibc 2.39) and the system GTK4 — the Linux
+edition is the GTK4 front-end, for native widgets and theming — so any
+recent mainstream distribution works; minimal installs need the
+`libgtk-4-1` package. It runs under both X11 and Wayland.
 
 ### Mac OS (Apple Silicon or Intel)
 
-Download the binary for your Mac
-(`-macos-arm64` on any Apple-Silicon Mac, `-macos-x86_64` on Intel), make
-it executable and run it:
+There is no prebuilt macOS binary: the CI macOS runners are in short supply
+and a release must not gate on them. Build it on your Mac instead (see
+*Building from source* below and [Developer.md](Developer.md)):
 
 ```sh
-chmod +x nextcloud-album-sync-*-macos-arm64   # or -macos-x86_64 on Intel
-./nextcloud-album-sync-*-macos-arm64
+cargo build --release
+./target/release/nextcloud-album-sync
 ```
 
-The first time you run it, macOS will refuse to open it ("it is from an
-unidentified developer"). That is Apple's gatekeeper nagware reacting to
-the missing signature, not a malware detection. To open it anyway:
-
-* **Finder:** Control-click (right-click) the binary → **Open** → **Open**
-  in the dialog. On recent macOS versions that may not be enough: then go
-  to **System Settings → Privacy & Security**, scroll down and click
-  **Open Anyway**.
-* **Terminal:** `xattr -dr com.apple.quarantine <the-binary>` strips the
-  quarantine flag and the next launch just works. (Binaries downloaded
-  with `curl`/`wget` never get the flag, so they run without any of this.)
-
-**Why unsigned?** Signing and notarizing would require an Apple Developer
-Program membership ($99/year) and submitting your identity to Apple. The
-author will not pay that, or dox himself, for the privilege of a Dock icon
-and bypassing Apple's nagware — so the binaries ship unsigned and
-un-notarized, deliberately. There is no `.app` bundle and no icon; it is a
-plain executable.
+The locally built binary is unsigned and un-notarized, and — built on your
+machine rather than downloaded — carries no quarantine flag, so it runs
+without any Gatekeeper dance.
 
 ### Android
 
