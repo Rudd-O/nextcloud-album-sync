@@ -160,7 +160,7 @@ pipeline {
 						// DB, ~/.local/android-sdk) that no tool arbitrates.
 						// Every other agent-side step self-arbitrates and runs
 						// unlocked.
-						lock(resource: "build-${env.NODE_NAME}") {
+						lock(resource: "toolchain-${env.NODE_NAME}") {
 							unstash 'source'
 							script {
 								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
