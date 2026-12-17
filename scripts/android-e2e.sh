@@ -303,11 +303,22 @@ read_geometry() {
 # recovery is the documented stop plus a fresh weston — never a pkill of the
 # client alone.
 recover_pair() {
+    local i
     bs 'sudo -n waydroid session stop' > /dev/null 2>&1 || true
     bs 'pkill -x weston' > /dev/null 2>&1 || true
     sleep 3
-    bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=wayland-1 --width=1024 --height=800 >/tmp/ncas-weston.log 2>&1 & sleep 3' \
-        > /dev/null 2>&1 || true
+    # The launch itself has been known to glitch away (a run of mine left
+    # the VM with no weston and a stopped session this way): verify the
+    # window exists and relaunch once before moving on.
+    for i in 1 2; do
+        bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=wayland-1 --width=1024 --height=800 >/tmp/ncas-weston.log 2>&1 & sleep 3' \
+            > /dev/null 2>&1 || true
+        for _ in $(seq 1 10); do
+            [ -n "$(find_win)" ] && break
+            sleep 1
+        done
+        [ -n "$(find_win)" ] && break
+    done
     bs 'WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2' \
         > /dev/null 2>&1 || true
     for _ in $(seq 1 45); do
