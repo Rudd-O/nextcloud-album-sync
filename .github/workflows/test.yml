@@ -25,5 +25,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the GTK4 dev packages
+        # The Linux edition is the GTK4 front-end; gtk4-rs binds against
+        # the system GTK4 via pkg-config, so building the crate on the
+        # runner needs the dev packages.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev
+
       - name: cargo test
         run: cargo test

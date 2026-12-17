@@ -211,7 +211,9 @@ jobs:
     name: Publish the release
     # Runs only when every build job succeeded: the release is cut and
     # published with all artifacts at once, never with some of them missing.
-    needs: [build-linux, build-windows, build-android]
+    # (resolve is listed too — the `needs` context only exposes the jobs
+    # listed here, and the publish step reads the tag from it.)
+    needs: [resolve, build-linux, build-windows, build-android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
