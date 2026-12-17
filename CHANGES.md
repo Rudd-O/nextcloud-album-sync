@@ -5,6 +5,13 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Desktop: while a sync runs the inputs stay on screen, disabled, instead of
+being hidden behind the progress view — the egui editions (Windows/macOS)
+and the GTK edition (Linux) both keep the single column, and the egui
+editions gain the Cancel button the GTK edition and the Android app
+already had; every control is re-enabled when the sync ends.  SPEC.md
+records the behaviour as a shared rule.
+
 Linux: new GTK4 (gtk4-rs) edition — native widgets, fonts and theming and
 a native folder picker; the sync behaviour is shared with the egui
 editions through the new UI-free `session` module. The egui front-end now

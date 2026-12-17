@@ -148,6 +148,11 @@ The **Synchronize** button below stays disabled — with a hint about what
 is missing — until both are set; the link and the folder are validated
 when you press it.
 
+While the sync runs the two inputs stay on screen, greyed out: the
+Synchronize button is disabled and labelled **Synchronizing…**, and a
+**Cancel** button appears next to it.  Everything is editable again when
+the sync ends.
+
 The app then lists the album and the target folder by name + size and
 downloads — from byte 0, no resume — only what is missing or whose size
 changed.  A progress bar shows the files synced and the bytes done out of
@@ -175,12 +180,13 @@ only the new or changed files are downloaded.
   re-runs stay incremental.
 * **Stalled requests give up** — if no data arrives for 30 s during a
   listing or a download, that request is abandoned and the app moves on.
-* **Closing the window is safe** — in-flight downloads are interrupted
+* **Stopping is safe** — the **Cancel** button next to Synchronize (all
+  platforms) ends a running sync: in-flight downloads are interrupted
   immediately, partial `.part` temp files are removed, and completed files
   are renamed atomically, so no half-written files are ever left behind.
-  On Android the **Cancel** button does the same on purpose, and leaving
-  the app (back button, home gesture) interrupts the sync too — the
-  screen reminds you of that while a sync runs.
+  Closing the window (desktop) or leaving the app (back button, home
+  gesture on Android) does the same on purpose — the screen reminds you
+  of that while a sync runs.
 
 ## License
 

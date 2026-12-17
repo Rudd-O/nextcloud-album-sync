@@ -3,6 +3,11 @@
 //! `ui_gtk.rs`). Both front-ends drive the shared [`Session`] orchestration;
 //! this module is only the view plus the window plumbing.
 //!
+//! The screen is one column: the inputs stay on screen while a sync runs
+//! (disabled), the progress area appears below them and the controls are
+//! re-enabled when the sync finishes or is cancelled (the Cancel button, or
+//! closing the window).
+//!
 //! The desktop binary (`src/main.rs`) is a thin wrapper around [`run_app`].
 //! The Android app is a separate pure-Kotlin project under `android/`.
 
@@ -39,24 +44,14 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
     result
 }
 
-/// Which screen is shown. The app has exactly one screen (the sync screen);
-/// it swaps between its input state and its progress state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Screen {
-    Input,
-    Sync,
-}
-
 pub struct SyncApp {
     session: Session,
-    screen: Screen,
 }
 
 impl SyncApp {
     pub fn new(shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>) -> Self {
         Self {
             session: Session::new(shutdown),
-            screen: Screen::Input,
         }
     }
 
@@ -72,15 +67,6 @@ impl SyncApp {
             }
         }
     }
-
-    /// Validates the inputs and starts the sync; swaps to the progress state
-    /// once it did start.
-    fn start_sync(&mut self) {
-        self.session.start();
-        if self.session.started() {
-            self.screen = Screen::Sync;
-        }
-    }
 }
 
 /// Width of the centered form column (px).
@@ -91,7 +77,7 @@ impl eframe::App for SyncApp {
     /// worker and keep repainting while a sync is in flight.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.session.poll();
-        if self.screen == Screen::Sync && self.session.busy() {
+        if self.session.busy() {
             // Keeps the bar moving at least a few times per second while a
             // sync is in flight (the 150 ms repaint cadence is what turns
             // live progress counters into visible motion).
@@ -103,25 +89,24 @@ impl eframe::App for SyncApp {
         // Background panel.
         egui::CentralPanel::default().show(ui, |_ui| {});
 
-        // The form as a single column, centered in the viewport —
-        // horizontally *and* vertically — instead of hugging the top-left.
+        // The single column, centered in the viewport — horizontally *and*
+        // vertically — instead of hugging the top-left.
         egui::Area::new(egui::Id::unique("sync-form"))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ui.ctx(), |ui| {
                 ui.set_max_width(FORM_WIDTH);
-                ui.vertical_centered(|ui| {
-                    match self.screen {
-                        Screen::Input => self.ui_input(ui),
-                        Screen::Sync => self.ui_sync(ui),
-                    }
-                });
+                ui.vertical_centered(|ui| self.ui_screen(ui));
             });
     }
 }
 
 impl SyncApp {
-    /// The startup state: share-link field, folder picker, Synchronize button.
-    fn ui_input(&mut self, ui: &mut egui::Ui) {
+    /// The one screen: inputs (disabled while a sync runs), the run controls
+    /// and — once a sync started — the progress area and the error log.
+    fn ui_screen(&mut self, ui: &mut egui::Ui) {
+        let busy = self.session.busy();
+        let started = self.session.started();
+
         ui.heading("Nextcloud Album Sync");
         ui.add_space(4.0);
         ui.label("Download a Memories album (shared via public link) to a local folder.");
@@ -129,7 +114,8 @@ impl SyncApp {
 
         // Field 1: the share link.
         ui.label("Nextcloud share link:");
-        ui.add(
+        ui.add_enabled(
+            !busy,
             egui::TextEdit::singleline(self.session.share_url_mut())
                 .hint_text("https://cloud.example.com/apps/memories/a/…"),
         );
@@ -137,24 +123,24 @@ impl SyncApp {
 
         // Field 2: the target folder, picked with the native dialog.
         ui.label("Target folder for synchronization:");
+        let folder_label = if self.session.target_desc().is_some() {
+            "Change folder…"
+        } else {
+            "Choose folder…"
+        };
         ui.horizontal(|ui| {
-            let label = if self.session.target_desc().is_some() {
-                "Change folder…"
-            } else {
-                "Choose folder…"
-            };
-            if ui.button(label).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(folder_label)).clicked() {
                 self.pick_target_folder();
             }
-            match self.session.target_desc() {
-                Some(desc) => {
-                    ui.label(egui::RichText::new(desc.to_string()).monospace());
-                }
-                None => {
-                    ui.weak("no folder selected");
-                }
-            }
         });
+        match self.session.target_desc() {
+            Some(desc) => {
+                ui.label(egui::RichText::new(desc.to_string()).monospace());
+            }
+            None => {
+                ui.weak("no folder selected");
+            }
+        }
         ui.add_space(18.0);
 
         if let Some(err) = self.session.input_error() {
@@ -162,40 +148,49 @@ impl SyncApp {
             ui.add_space(8.0);
         }
 
-        // The button; hidden as soon as the sync starts. It stays disabled
-        // until both required inputs are present, so a sync can neither be
-        // started nor even attempted without them. (start() re-validates on
-        // click as a backstop, e.g. a folder deleted after selection.)
-        let ready = self.session.inputs_ready();
-        if !ready {
+        if !started && !busy && !self.session.inputs_ready() {
             ui.weak(
                 "Paste the share link and select a target folder to enable Synchronize.",
             );
+            ui.add_space(6.0);
         }
-        if ui
-            .add_enabled(
-                ready,
-                egui::Button::new("Synchronize").min_size(egui::vec2(160.0, 28.0)),
-            )
-            .clicked()
-        {
-            self.start_sync();
+
+        // Run controls: Synchronize (disabled while a sync runs) and the
+        // Cancel button (only while a sync runs).
+        ui.horizontal(|ui| {
+            let ready = self.session.inputs_ready();
+            let sync = egui::Button::new(if busy { "Synchronizing…" } else { "Synchronize" })
+                .min_size(egui::vec2(160.0, 28.0));
+            if ui.add_enabled(!busy && ready, sync).clicked() {
+                self.session.start();
+            }
+            if busy && ui.button("Cancel").clicked() {
+                self.session.cancel();
+            }
+        });
+        if busy {
+            ui.add_space(4.0);
+            ui.weak(
+                "Do not exit the app while synchronizing — exiting interrupts the transfer.",
+            );
+        }
+
+        // Progress area (only once a sync started).
+        if started {
+            ui.add_space(14.0);
+            self.ui_progress(ui);
         }
     }
 
-    /// The progress state: progress bar (where the button was), labels and
-    /// the error text box.
-    fn ui_sync(&mut self, ui: &mut egui::Ui) {
+    /// The progress state: bar, counts, rate/ETA, final status and the error
+    /// log.
+    fn ui_progress(&mut self, ui: &mut egui::Ui) {
         let snap = self.session.snapshot();
 
         match snap.phase {
             Phase::Listing => {
                 ui.label("Listing album files…");
-                ui.add(
-                    egui::ProgressBar::new(0.0)
-                        .animate(true)
-                        .show_percentage(),
-                );
+                ui.add(egui::ProgressBar::new(0.0).animate(true).show_percentage());
             }
             Phase::Downloading => {
                 let fraction = session::progress_fraction(&snap);
@@ -225,10 +220,7 @@ impl SyncApp {
                     session::fmt_bytes(snap.total_bytes)
                 );
                 if let Some(o) = self.session.outcome() {
-                    msg += &format!(
-                        " {} file(s) downloaded this run.",
-                        o.downloaded_files
-                    );
+                    msg += &format!(" {} file(s) downloaded this run.", o.downloaded_files);
                 }
                 if !snap.errors.is_empty() {
                     msg += &format!(
@@ -249,7 +241,7 @@ impl SyncApp {
             }
             Phase::Cancelled => {
                 ui.add(egui::ProgressBar::new(session::progress_fraction(&snap)).animate(false));
-                ui.label("Cancelling…");
+                ui.label("Cancelled");
             }
         }
 

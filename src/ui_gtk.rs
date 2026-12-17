@@ -4,6 +4,10 @@
 //! [`Session`] orchestration, so the Linux edition and the egui editions
 //! (Windows/macOS) cannot drift in behaviour, only in widgets.
 //!
+//! The screen is one column: the inputs stay on screen while a sync runs
+//! (disabled), the progress area appears below them and the controls are
+//! re-enabled when the sync finishes or is cancelled.
+//!
 //! The egui front-end (`ui.rs`) serves Windows and macOS; the Android app is
 //! a separate pure-Kotlin project under `android/`.
 
@@ -15,7 +19,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use gtk::{
     Application, ApplicationWindow, Box, Button, CssProvider, Entry, FileDialog, Label,
-    Orientation, ProgressBar, ScrolledWindow, Stack, TextView,
+    Orientation, ProgressBar, ScrolledWindow, TextView,
 };
 
 use crate::session;
@@ -40,18 +44,20 @@ pub fn run() {
 
 /// All widget handles the refresh loop and the callbacks touch.
 struct Widgets {
-    stack: Stack,
-    // Input page.
+    // Inputs (disabled while a sync runs).
+    entry: Entry,
+    folder_button: Button,
     folder_label: Label,
     error_label: Label,
     hint_label: Label,
     sync_button: Button,
-    // Progress page.
+    cancel_button: Button,
+    // Progress area (hidden until a sync started).
+    progress_box: Box,
     progress: ProgressBar,
     counts_label: Label,
     rate_label: Label,
     status_label: Label,
-    cancel_button: Button,
     reminder_label: Label,
     errors_header: Label,
     errors_view: TextView,
@@ -79,7 +85,7 @@ fn build_ui(app: &Application) {
         .default_height(640)
         .build();
 
-    // ---- root column: vertical, so narrow windows simply stack ----
+    // ---- the single column: inputs, run controls, progress, error log ----
     let root = Box::builder()
         .orientation(Orientation::Vertical)
         .spacing(12)
@@ -88,15 +94,6 @@ fn build_ui(app: &Application) {
     root.set_margin_bottom(18);
     root.set_margin_start(24);
     root.set_margin_end(24);
-
-    let stack = Stack::new();
-    stack.set_vexpand(true);
-
-    // ---- input page ----
-    let input_page = Box::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(10)
-        .build();
 
     let heading = Label::new(Some("Nextcloud Album Sync"));
     heading.add_css_class("title-2");
@@ -144,21 +141,21 @@ fn build_ui(app: &Application) {
 
     let sync_button = Button::with_label("Synchronize");
     sync_button.add_css_class("suggested-action");
+    let cancel_button = Button::with_label("Cancel");
+    cancel_button.set_visible(false);
+    let run_row = Box::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    run_row.append(&sync_button);
+    run_row.append(&cancel_button);
 
-    input_page.append(&heading);
-    input_page.append(&intro);
-    input_page.append(&link_label);
-    input_page.append(&entry);
-    input_page.append(&folder_row);
-    input_page.append(&error_label);
-    input_page.append(&hint_label);
-    input_page.append(&sync_button);
-
-    // ---- progress page ----
-    let progress_page = Box::builder()
+    // ---- progress area (hidden until a sync started) ----
+    let progress_box = Box::builder()
         .orientation(Orientation::Vertical)
         .spacing(8)
         .build();
+    progress_box.set_visible(false);
 
     let progress = ProgressBar::new();
     progress.set_hexpand(true);
@@ -173,7 +170,6 @@ fn build_ui(app: &Application) {
     status_label.set_halign(gtk::Align::Start);
     status_label.set_wrap(true);
     status_label.set_xalign(0.0);
-    let cancel_button = Button::with_label("Cancel");
     let reminder_label = Label::new(Some(
         "Do not exit the app while synchronizing — exiting interrupts the transfer.",
     ));
@@ -183,6 +179,13 @@ fn build_ui(app: &Application) {
     reminder_label.set_xalign(0.0);
     reminder_label.set_visible(false);
 
+    progress_box.append(&progress);
+    progress_box.append(&counts_label);
+    progress_box.append(&rate_label);
+    progress_box.append(&status_label);
+    progress_box.append(&reminder_label);
+
+    // ---- error log ----
     let errors_header = Label::new(Some(""));
     errors_header.add_css_class("error");
     errors_header.set_halign(gtk::Align::Start);
@@ -198,33 +201,33 @@ fn build_ui(app: &Application) {
     errors_scroll.set_child(Some(&errors_view));
     errors_scroll.set_visible(false);
 
-    progress_page.append(&progress);
-    progress_page.append(&counts_label);
-    progress_page.append(&rate_label);
-    progress_page.append(&status_label);
-    progress_page.append(&cancel_button);
-    progress_page.append(&reminder_label);
-    progress_page.append(&errors_header);
-    progress_page.append(&errors_scroll);
+    root.append(&heading);
+    root.append(&intro);
+    root.append(&link_label);
+    root.append(&entry);
+    root.append(&folder_row);
+    root.append(&error_label);
+    root.append(&hint_label);
+    root.append(&run_row);
+    root.append(&progress_box);
+    root.append(&errors_header);
+    root.append(&errors_scroll);
 
-    stack.add_named(&input_page, Some("input"));
-    stack.add_named(&progress_page, Some("progress"));
-    stack.set_visible_child_name("input");
-
-    root.append(&stack);
     window.set_child(Some(&root));
 
     let widgets = Rc::new(Widgets {
-        stack: stack.clone(),
+        entry: entry.clone(),
+        folder_button: folder_button.clone(),
         folder_label: folder_label.clone(),
         error_label: error_label.clone(),
         hint_label: hint_label.clone(),
         sync_button: sync_button.clone(),
+        cancel_button: cancel_button.clone(),
+        progress_box: progress_box.clone(),
         progress: progress.clone(),
         counts_label: counts_label.clone(),
         rate_label: rate_label.clone(),
         status_label: status_label.clone(),
-        cancel_button: cancel_button.clone(),
         reminder_label: reminder_label.clone(),
         errors_header: errors_header.clone(),
         errors_view: errors_view.clone(),
@@ -238,10 +241,17 @@ fn build_ui(app: &Application) {
         move || {
             let session = session.borrow();
             let snap = session.snapshot();
+            let busy = session.busy();
+            let started = session.started();
 
-            // Input page gating + errors + folder description.
-            widgets.sync_button.set_sensitive(session.inputs_ready());
-            widgets.hint_label.set_visible(!session.inputs_ready());
+            // Inputs stay on screen, disabled while a sync runs.
+            widgets.entry.set_sensitive(!busy);
+            widgets.folder_button.set_sensitive(!busy);
+            widgets.sync_button.set_sensitive(!busy && session.inputs_ready());
+            widgets
+                .sync_button
+                .set_label(if busy { "Synchronizing…" } else { "Synchronize" });
+            widgets.hint_label.set_visible(!started && !busy && !session.inputs_ready());
             match session.input_error() {
                 Some(err) => {
                     widgets.error_label.set_text(err);
@@ -253,7 +263,8 @@ fn build_ui(app: &Application) {
                 .folder_label
                 .set_text(session.target_desc().unwrap_or("no folder selected"));
 
-            // Progress page.
+            // Progress area.
+            widgets.progress_box.set_visible(started);
             widgets.progress.set_fraction(match snap.phase {
                 session::Phase::Listing => -1.0, // pulse mode
                 _ => session::progress_fraction(&snap).clamp(0.0, 1.0) as f64,
@@ -263,7 +274,6 @@ fn build_ui(app: &Application) {
                 _ => session::downloading_label(&snap),
             };
             widgets.counts_label.set_text(&counts);
-            let busy = session.busy();
             widgets.rate_label.set_visible(busy);
             if busy {
                 let rate = session.rate();
@@ -342,31 +352,28 @@ fn build_ui(app: &Application) {
                 Some(&window),
                 None::<&gtk::gio::Cancellable>,
                 move |result| {
-                match result {
-                    Ok(file) => {
-                        if let Some(path) = file.path() {
-                            let mut session = session.borrow_mut();
-                            match NativeFs::new(path) {
-                                Ok(fs) => session.set_target(fs),
-                                Err(e) => session.set_input_error(e),
-                            };
+                    match result {
+                        Ok(file) => {
+                            if let Some(path) = file.path() {
+                                let mut session = session.borrow_mut();
+                                match NativeFs::new(path) {
+                                    Ok(fs) => session.set_target(fs),
+                                    Err(e) => session.set_input_error(e),
+                                };
+                            }
                         }
+                        Err(e) => session.borrow_mut().set_input_error(e.to_string()),
                     }
-                    Err(e) => session.borrow_mut().set_input_error(e.to_string()),
-                }
-                cb_refresh();
-            });
+                    cb_refresh();
+                },
+            );
         });
     }
     {
         let session = Rc::clone(&session);
-        let widgets = Rc::clone(&widgets);
         let refresh = refresh.clone();
         sync_button.connect_clicked(move |_| {
             session.borrow_mut().start();
-            if session.borrow().started() {
-                widgets.stack.set_visible_child_name("progress");
-            }
             refresh();
         });
     }

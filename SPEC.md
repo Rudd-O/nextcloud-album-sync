@@ -53,11 +53,15 @@ Validation that the pasted text really is a Memories album share link (and
 that the selected folder still exists and is usable) happens when the button
 is pushed.
 
-When the button is pushed, synchronization begins (see *Synchronization*)
-and the screen switches to its progress state: a progress bar, the
-already-done / total file count and the already-done / total byte count, the
-transfer rate and — once a positive rate has been measured and bytes remain —
-an ETA (remaining bytes divided by the current rate), e.g.
+When the button is pushed, synchronization begins (see *Synchronization*).
+The screen is one column that never switches pages: the share-link field
+and the target-folder control stay on screen for the whole run — visibly
+disabled, never hidden or replaced — Synchronize itself stays visible,
+disabled and labelled "Synchronizing…", and the progress area appears
+below the controls: a progress bar, the already-done / total file count
+and the already-done / total byte count, the transfer rate and — once a
+positive rate has been measured and bytes remain — an ETA (remaining
+bytes divided by the current rate), e.g.
 `50% · 78.4 MiB/s · ETA 12m30s`. While synchronizing, the UI refreshes
 several times per second so these values stay live.
 
@@ -65,9 +69,12 @@ The byte count behind the bar counts bytes already present locally *and* bytes
 in flight (received by an unfinished download), so the bar moves continuously
 during large downloads instead of freezing until a file completes.
 
-While a sync runs it can be canceled; cancellation must interrupt all
-in-flight downloads, remove their partial files and leave no half-written
-files behind.  The trigger is platform-specific — see the platform sections.
+While a sync runs it can be canceled: a **Cancel** button appears next to
+the Synchronize button on every platform.  Pressing it ends the run —
+cancellation must interrupt all in-flight downloads, remove their partial
+files and leave no half-written files behind.  Leaving the app also
+cancels a running sync: closing the window on desktop, the back button on
+Android (see the platform sections).
 
 As errors occur, they must be logged and shown below the progress area (this
 should only appear when an error took place).
@@ -75,7 +82,8 @@ should only appear when an error took place).
 When synchronization finishes, the progress area must indicate clearly that
 it ended (e.g. a full, non-animating bar) and state the outcome: how many
 files and bytes were synced, or that the album is up to date, plus how many
-errors occurred if any.
+errors occurred if any.  When the run ends — finished, failed or cancelled —
+every control is enabled again, ready for the next sync.
 
 ## Synchronization (all platforms)
 
@@ -137,10 +145,13 @@ but file listing and info gathering requests should be fatal (and logged as per 
   and deferred).
 * The target folder is picked with the native directory dialog and is *not*
   remembered between runs — it is chosen again every run.
-* While a sync runs the Synchronize button is hidden and the progress area
-  takes its place; the bar itself carries the percentage, the smoothed
-  transfer rate (2-second exponential moving average over received bytes)
-  and the ETA.  Errors appear in a scrollable text box below.
+* While a sync runs the Synchronize button stays visible, disabled and
+  labelled "Synchronizing…", a Cancel button appears next to it and the
+  progress area appears below the controls (the shared single-column rule:
+  nothing is hidden or page-swapped).  The bar itself carries the
+  percentage, the smoothed transfer rate (2-second exponential moving
+  average over received bytes) and the ETA.  Errors appear in a
+  scrollable text box below.
 * On finish the bar fills (green) and reports the album totals and the files
   downloaded this run.
 * Cancellation is closing the window: the entry point interrupts the running
@@ -160,9 +171,10 @@ but file listing and info gathering requests should be fatal (and logged as per 
 * Progress: a bar (pulsing while listing) with the file and byte counts,
   the transfer rate and the ETA as labels below it; errors appear in a
   bounded-height scrollable list below that.
-* While a sync runs a Cancel button and a reminder that exiting interrupts
-  the transfer are shown; closing the window cancels with the same bounded
-  grace period (5 s) as the egui editions.
+* While a sync runs the inputs stay on screen, disabled, and a Cancel
+  button plus a reminder that exiting interrupts the transfer are shown;
+  closing the window cancels with the same bounded grace period (5 s) as
+  the egui editions.
 * The layout is a single vertical column, so the window stays usable at
   narrow sizes.
 * Sync behaviour is shared with the egui editions through the `session`
@@ -192,12 +204,13 @@ but file listing and info gathering requests should be fatal (and logged as per 
   determinate bar (indeterminate while listing); errors appear in a
   bounded-height scrollable list below that, so every entry stays
   reachable.
-* While a sync runs the Synchronize button turns into a disabled
-  "Synchronizing…" label and a Cancel button appears; pressing it ends the
-  run with the general cancellation semantics.  A reminder states that
-  exiting the app interrupts the transfer.  The system back button is not
-  intercepted: on the single screen it exits the app as anywhere else,
-  which cancels a running sync the same way.  The sync runs as a coroutine
+* While a sync runs the inputs stay on screen, disabled, the Synchronize
+  button stays visible, disabled and labelled "Synchronizing…", and a
+  Cancel button appears next to it; pressing Cancel ends the run with the
+  general cancellation semantics and re-enables the controls.  A reminder
+  states that exiting the app interrupts the transfer.  The system back
+  button is not intercepted: on the single screen it exits the app as
+  anywhere else, which cancels a running sync the same way.  The sync runs as a coroutine
   in the app's foreground ViewModel; there is no background service yet.
 * TLS trusts the system CA store (OkHttp defaults); user-installed
   certificates are not trusted by apps on Android by default.
