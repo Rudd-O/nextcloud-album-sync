@@ -20,9 +20,10 @@
 // and 'android-release-keystore-pass' (secret text); the master node needs
 // gh and git; the agent node needs rust and an Android SDK with build-tools
 // (preinstalled, RPM-provisioned — nothing is installed on the master);
-// dnf covers the rest there: gtk4-devel, mingw64-gcc and the JDK
+// dnf covers the rest there: gtk4-devel, mingw64-gcc, the JDK
 // (java-25-openjdk-headless — Gradle compiles through the in-process
-// compiler API, so the javac binary from -devel is not needed).  The agent
+// compiler API, so the javac binary from -devel is not needed) and clippy
+// (the Fedora RPM behind the `cargo clippy` subcommand).  The agent
 // provisions the Android SDK into ~/.local/android-sdk via
 // scripts/setup-android.sh (idempotent, outside the workspace); the master
 // installs nothing.
@@ -96,7 +97,7 @@ pipeline {
 				dir('src') {
 					unstash 'source'
 					script {
-						funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless'])
+						funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless', 'clippy'])
 					}
 					sh '''
 						set -eu
