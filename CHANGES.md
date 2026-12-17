@@ -5,6 +5,11 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+CI: every build archives `dist/*` — the binaries that get published — and
+`test/<lane>/` — each lane's test output: the cargo lane's logs, the GTK
+e2e's captures under `test/linux/`, the Android unit tests' JUnit XML and
+HTML report under `test/android/` — whether it passed or failed.
+
 Android: the headless e2e now runs on the Fedora/weston VM: the script
 owns the stack (weston at 1024x800 over a 1024x768 guest, then a bare
 `WAYLAND_DISPLAY=wayland-1 waydroid` — the command that attaches the

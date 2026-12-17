@@ -217,8 +217,22 @@ pipeline {
 										# else through RUSTC_WRAPPER, so the
 										# dependency checks land in the sccache
 										# cache like any other compilation.
-										cargo test
-										cargo clippy --all-targets
+										#
+										# The lane's output is archived with
+										# the build (test/test/): tee streams
+										# it to the console and captures it,
+										# and the command's exit status rides
+										# in a side file — a pipeline's status
+										# is tee's, not the command's.
+										mkdir -p test/test
+										rm -f /tmp/ncas-cargo-test-rc.$$
+										( cargo test; echo $? > /tmp/ncas-cargo-test-rc.$$ ) 2>&1 | tee test/test/cargo-test.log
+										[ "$(cat /tmp/ncas-cargo-test-rc.$$)" -eq 0 ]
+										rm -f /tmp/ncas-cargo-test-rc.$$
+										rm -f /tmp/ncas-clippy-rc.$$
+										( cargo clippy --all-targets; echo $? > /tmp/ncas-clippy-rc.$$ ) 2>&1 | tee test/test/clippy.log
+										[ "$(cat /tmp/ncas-clippy-rc.$$)" -eq 0 ]
+										rm -f /tmp/ncas-clippy-rc.$$
 									'''
 								}
 							}
@@ -264,18 +278,8 @@ pipeline {
 										NCAS_GTK_E2E_BIN="$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
 										E2E_DISPLAY=":$((BUILD_NUMBER % 90 + 10))" \
 										NCAS_E2E_EXFIL="jenkins.castle:/home/user/ncas-e2e-failures" \
-										scripts/gtk-e2e.sh "$WORKSPACE/e2e-gtk"
+										scripts/gtk-e2e.sh "$WORKSPACE/test/linux"
 									'''
-								}
-							}
-							post {
-								always {
-									// A failed e2e's screens and logs are the only
-									// evidence of why, and the agent's workspace is
-									// not reachable from outside the build.
-									archiveArtifacts artifacts: 'e2e-gtk/**',
-										allowEmptyArchive: true,
-										onlyIfSuccessful: false
 								}
 							}
 						}
@@ -286,6 +290,11 @@ pipeline {
 									# ANDROID_HOME (or local.properties).
 									export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 									(cd android && ./gradlew testDebugUnitTest --console=plain)
+									# The lane's test output, archived with the
+									# build: the JUnit XML and the HTML report.
+									mkdir -p test/android/junit test/android/html
+									cp -a android/app/build/test-results/testDebugUnitTest/. test/android/junit/
+									cp -a android/app/build/reports/tests/testDebugUnitTest/. test/android/html/
 									ANDROID_UNSIGNED=1 ./scripts/build-android.sh
 								'''
 							}
@@ -297,6 +306,22 @@ pipeline {
 						sh 'file dist/*'
 						stash includes: 'dist/*', name: 'dist'
 					}
+				}
+			}
+			post {
+				always {
+					// What a run leaves behind, whatever the lanes' verdict:
+					// dist/ holds the binaries that get published; test/
+					// holds each lane's test output — the cargo lane's logs
+					// (test/test/), the GTK e2e's captures and logs
+					// (test/linux/), the Android unit tests' JUnit XML and
+					// HTML report (test/android/); the windows lane builds
+					// and lints, it tests nothing.  Archived even when a
+					// lane failed — a failed run's output is the evidence —
+					// and empty where a lane produced nothing.
+					archiveArtifacts artifacts: 'dist/*,test/**',
+						allowEmptyArchive: true,
+						onlyIfSuccessful: false
 				}
 			}
 		}
@@ -372,6 +397,11 @@ pipeline {
 					'''
 				}
 				stash includes: 'dist/*', name: 'dist'
+				// The archived binaries are the published ones: dist/ now
+				// carries the signed APK (the unsigned one is gone).
+				archiveArtifacts artifacts: 'dist/*',
+					allowEmptyArchive: true,
+					onlyIfSuccessful: false
 			}
 		}
 		// The draft exists only from here on: a build that fails must not

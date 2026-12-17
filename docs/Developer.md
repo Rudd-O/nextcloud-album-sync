@@ -381,6 +381,13 @@ lock, so two jobs on one node never share the display); `NCAS_GTK_E2E_BIN`
 points it at the lane's release binary and `E2E_DISPLAY` at its display
 number.
 
+Every build archives its artifacts under two roots, whatever the verdict:
+`dist/` — the binaries that get published — and `test/` — each lane's test
+output: the cargo lane's logs under `test/test/`, this script's captures
+and logs under `test/linux/`, the Android unit tests' JUnit XML and HTML
+report under `test/android/`.  The windows lane builds and lints; it tests
+nothing, so it archives nothing of its own.
+
 ## Android app
 
 The Android app is a native Kotlin app with a Material Design 3 interface
