@@ -3,7 +3,7 @@
 # requests, so breakage is caught before a tag triggers the Release
 # workflow. No packaging here — see release.yml.
 
-name: Test
+name: Cargo test and E2E
 
 on:
   push:
