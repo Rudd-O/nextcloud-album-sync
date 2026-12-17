@@ -67,7 +67,9 @@ system CA store (see `Developer.md`).
 - `scripts/setup-android.sh`, `scripts/build-android.sh` — the Android
   SDK setup and the APK build (Gradle + zipalign + apksigner);
   `scripts/gtk-e2e.sh` — the headless GTK end-to-end run; see
-  `Developer.md`.
+  `Developer.md`.  `scripts/android-e2e.sh` — the end-to-end run on the
+  Waydroid VM; `scripts/mock-memories.py` — the mock Memories server both
+  e2e scripts run or push; see `Android.md`.
 
 ## Standards
 

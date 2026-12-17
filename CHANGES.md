@@ -5,6 +5,13 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+New `scripts/android-e2e.sh`: an end-to-end run of the Android edition on
+a Waydroid VM — the mock Memories server is pushed into and started there,
+the debug APK is built, pushed and installed, the share link is typed and
+Synchronize tapped, captures of the typed, busy and finished screens are
+kept.  The mock server moved out of `scripts/gtk-e2e.sh` into
+`scripts/mock-memories.py`, shared by both e2e scripts.
+
 The Android app permits cleartext HTTP like the desktop editions
 (`usesCleartextTraffic`): the share-link parser has always accepted
 plain-http album links, but Android's default network security policy

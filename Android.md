@@ -108,12 +108,15 @@ the Android screen one-to-one; tap coordinates below are in those pixels.
 - **Special keys**: `Escape` and `Home` arrive as text-editing keys, not as
   Android back/home. The guest's nav strip shows a single centered back
   triangle (≈ (512,741) in the 1024x768 layout) — no home/recents glyphs.
-  Synthetic clicks on it, and edge swipes for gesture-nav back, do not
-  reach Android on this VM even though taps inside the app UI work; a
-  relaunch-state test (field text survives a back tap + relaunch) proved
-  the activity never finishes, so system back cannot be exercised here at
-  all. Verify back behaviour from the code (no `BackHandler`: the default
-  activity finish applies) or on a real device.
+  Synthetic clicks on it do reach Android (2026-12-17: with the soft
+  keyboard open one click hides it; with the app in foreground and no
+  keyboard open the same click finishes the activity to the launcher).
+  An earlier note here claimed they never reach Android — wrong: the
+  relaunch-state test had the soft keyboard open, so its back tap only
+  dismissed the keyboard and the activity survived. Edge swipes for
+  gesture-nav back still do not reach Android. Verify back behaviour from
+  the code (no `BackHandler`: the default activity finish applies) or on a
+  real device.
 - **`waydroid app launch` and `waydroid app intent` hide the system UI
   by design**: both write the Android secure setting `policy_control` —
   `immersive.status=*` (status bar gone) or `immersive.full=*` (status
@@ -187,6 +190,39 @@ can run the three refused actions.
 - Clean restart without root: `waydroid app remove com.ruddo.nextcloudalbumsync`
   followed by install (wipes app data). `am force-stop` needs root
   (`sudo waydroid shell am force-stop …`) or adb once it works (below).
+
+## android-e2e.sh
+
+`scripts/android-e2e.sh` drives the whole flow on the VM headlessly:
+`NCAS_ANDROID_E2E_VM=<bombshell vm>` names the VM; the mock Memories
+server (`scripts/mock-memories.py`, shared with `scripts/gtk-e2e.sh`) is
+pushed into the VM and started there — there is no network between the
+build machine and the VM — listening on an unprivileged port (`E2E_PORT`,
+default 8899) that needs the one firewall rule from *Networking* to be
+reachable from the container; the debug APK is built, pushed, installed
+and launched; the share link is
+typed (us keymap, `windowfocus`, one back tap to hide the soft keyboard);
+Synchronize is tapped; the typed, busy and finished screens land in
+`/tmp/ncas-android-e2e` and the run fails loudly when a step does not
+land (pixel probes on the button, the mock log proves the download — a
+hung listing also looks "settled", so settling alone proves nothing).
+The VM needs a running Waydroid session, the target folder granted once by
+hand (the persistable grant survives reinstalls; the script does not drive
+the system picker) and one firewall rule for the mock's port — container
+traffic to VM-local services is dropped outside ports 53/67 (see
+*Networking*).  The script adds that rule itself when missing, which needs
+passwordless sudo on the VM; without sudo the rule is assumed in place by
+hand: `sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp
+dport <port> accept` — ephemeral until a reboot or service restart.  A run
+against an unchanged target folder is an incremental no-op ("Album is up to
+date") without downloads, so the script first empties its own mock
+artifacts (`sunset.jpg`, `beach.jpg`, `notes.txt`) from the granted tree to
+keep every run a download run; the tree physically lives at
+`~/.local/share/waydroid/data/media/0/<folder>` on the VM (the container's
+`/data` is rbind-mounted from there) and its directories are owned by
+Android uids, so the emptying needs passwordless sudo; without sudo a run
+stays a no-op and the oracle says so.  `E2E_PORT` and `NCAS_ANDROID_E2E_HOST`
+override port and address.
 
 ## File transfer to and from Android
 
@@ -355,6 +391,16 @@ can run the three refused actions.
   from the VM even with the inbound port opened locally. All file movement
   therefore goes through bombshell/qrexec, which needs no networking at all.
 - The adb tunnel above is unaffected by any of this: it is VM-internal.
+- `waydroid-firewall.service` only accepts container traffic to the VM on
+  ports 53 and 67 (tcp/udp): 53 is the VM's own DNS proxy (bound to
+  192.168.240.1:53, which is how the container resolves names).  Anything
+  else from the container to a VM-local address — bridge address or eth0 —
+  is dropped silently: the SYN never arrives and the client hangs.  Neither
+  allowed port can serve the e2e mock: 53 is taken by the DNS proxy and 67
+  is privileged (a non-root bind fails with EACCES), so the mock listens on
+  an unprivileged port and needs this one rule for it — ephemeral until a
+  reboot or a service restart:
+  `sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp dport <port> accept`.
 
 ## Waydroid template reference (condensed from the forum thread)
 
