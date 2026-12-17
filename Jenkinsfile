@@ -107,7 +107,6 @@ pipeline {
 								                  'rust-std-static-x86_64-pc-windows-gnu'])
 							}
 							sh '''
-								set -eu
 								# The agent provisions the SDK into ~/.local/android-sdk
 								# (idempotent, and outside the workspace so the clean
 								# checkout between builds does not wipe it); the master
@@ -146,7 +145,10 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								set -eu
+								# AGP finds the SDK through ANDROID_HOME (or
+								# local.properties); same agent-side location as
+								# the provision step.
+								export ANDROID_HOME="$HOME/.local/android-sdk"
 								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 								(cd android && ./gradlew testDebugUnitTest --console=plain)
 							'''
@@ -157,7 +159,6 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								set -eu
 								cargo build --release
 								mkdir -p dist
 								cp target/release/nextcloud-album-sync \
@@ -170,7 +171,6 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								set -eu
 								cargo build --release --target x86_64-pc-windows-gnu
 								cp target/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe \
 									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
@@ -182,7 +182,6 @@ pipeline {
 					steps {
 						dir('src') {
 							sh '''
-								set -eu
 								# Same agent-side SDK location as the provision step.
 								export ANDROID_HOME="$HOME/.local/android-sdk"
 								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
@@ -211,7 +210,6 @@ pipeline {
 				dir('src') {
 					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
 						sh '''
-							set -eu
 							URL="https://x-access-token:${GH_TOKEN}@github.com/Rudd-O/nextcloud-album-sync.git"
 							if [ "${BRANCH_NAME:-}" = "master" ]; then
 								git push "$URL" "$(git rev-parse HEAD):refs/heads/master"
@@ -241,7 +239,6 @@ pipeline {
 						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
 					]) {
 						sh '''
-							set -eu
 							# Same agent-side provisioning as the build stage (the
 							# sign stage may land on a different executor).
 							export ANDROID_HOME="$HOME/.local/android-sdk"
@@ -274,7 +271,6 @@ pipeline {
 				dir('src') {
 					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
 						sh '''
-							set -eu
 							TAG="$RELEASE_TAG"
 							# The tag landed on GitHub in the Push origin stage;
 							# drafting just anchors the release to it.  Re-runs
@@ -299,7 +295,6 @@ pipeline {
 					unstash 'dist'
 					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
 						sh '''
-							set -eu
 							TAG="$RELEASE_TAG"
 							gh release upload "$TAG" dist/* --clobber
 							gh release edit "$TAG" --draft=false
