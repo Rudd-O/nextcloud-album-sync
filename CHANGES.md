@@ -24,9 +24,12 @@ back, buttons invoked, disabled state read as the SENSITIVE state.  The
 run owns its accessibility bus (dbus-daemon + the distro's
 accessibility.conf, published via `AT_SPI_BUS_ADDRESS`) instead of
 D-Bus activation, which depends on host session plumbing bare agents
-lack.  The synthetic keystrokes, click coordinates and pixel comparisons
-that made the xdotool-driven run fragile are gone; the Jenkins linux
-lane provisions at-spi2-core and python3-gobject for it.
+lack.  It reaps its whole process group at the end, so the portal and
+gvfs helpers the run activates — the wsdd listeners among them — no
+longer outlive it as orphans.  The synthetic keystrokes, click
+coordinates and pixel comparisons that made the xdotool-driven run
+fragile are gone; the Jenkins linux lane provisions at-spi2-core and
+python3-gobject for it.
 
 Android: the share-link field is now disabled while a sync runs and
 re-enabled when the run finishes or is cancelled — matching the folder

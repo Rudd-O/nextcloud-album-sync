@@ -42,6 +42,18 @@ PORT=${E2E_PORT:-8899}
 DISP=${E2E_DISPLAY:-:1}
 URL="http://127.0.0.1:$PORT/apps/memories/a/e2e-token"
 
+# Everything the run activates — the session bus, the portal and its gtk
+# backend, the gvfs helpers (the wsdd listeners among them), X, the
+# registries — hangs off the session bus, not off this script, so a kill
+# list of direct children cannot reach them and they outlive the run as
+# orphans.  Run the whole thing as its own session leader: one process
+# group then covers the script and everything it starts, and finish() has
+# that group reaped a moment after the script exits.
+if [ -z "${NCAS_E2E_SETSID:-}" ]; then
+    export NCAS_E2E_SETSID=1
+    exec setsid bash "$0" "$@"
+fi
+
 # AT-SPI needs one session bus shared by the app, the registry and the
 # driver; a fresh dbus session also keeps the run off the developer's real
 # one.  Re-exek ourselves inside it, once.
@@ -76,7 +88,19 @@ exfil() {
                 && cp -a "$ART" "$NCAS_E2E_EXFIL/failure-$(date +%s)" || true ;;
     esac
 }
-finish() { local rc=$?; cleanup; exfil "$rc"; exit "$rc"; }
+finish() {
+    local rc=$?
+    cleanup
+    exfil "$rc"
+    # The activated helpers are not on the kill list above and outlive us
+    # otherwise: a detached helper outside this process group (which the
+    # setsid re-exec above made ours) takes the whole group down a moment
+    # after we exit, so the exit code reaches the caller first.
+    setsid sh -c "sleep 2; kill -TERM -- -$$ 2>/dev/null; sleep 2; kill -KILL -- -$$ 2>/dev/null" \
+        </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    exit "$rc"
+}
 trap finish EXIT
 
 # The app's low-space guard (1 GiB headroom per download, SPEC) rejects

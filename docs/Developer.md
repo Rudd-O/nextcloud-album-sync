@@ -367,6 +367,11 @@ Traps and conventions:
 * State assertions are AT-SPI queries (SENSITIVE, Text, Action), not
   pixel comparisons: theme- and metrics-independent.  The captures remain
   as human evidence; `magick compare` is gone with the pixel oracles.
+* The run reaps its own process group at the end (setsid re-exec, then a
+  detached reaper kills the group a moment after the script exits): the
+  portal, the gvfs helpers — the wsdd listeners among them — and X hang
+  off the session bus, not off the script, so a kill list of direct
+  children left them orphaned on the machine.
 * Exit codes are not the evidence — read the idle/busy/finished captures.
   And read the script's own status without a pipe (`script > log 2>&1;
   echo $?`): `script | tail` reports the tail's status, not the script's.
