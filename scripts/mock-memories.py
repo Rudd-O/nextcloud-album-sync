@@ -4,8 +4,11 @@
 Serves a three-file album over plain http (the share-link parser accepts
 it): /apps/memories/api/days listing, /api/days/<ids> metadata and a
 throttled /api/stream/<id>.  Usage: mock-memories.py [port] [bind]
-(defaults: port 8899, bind 127.0.0.1).
+[chunk-delay] (defaults: port 8899, bind 127.0.0.1, delay 0.05 s per
+16 KiB chunk — ~320 KiB/s; the Android e2e raises it to keep its busy
+window wide).
 """
+import datetime
 import json
 import sys
 import time
@@ -13,14 +16,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8899
 BIND = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
+DELAY = float(sys.argv[3]) if len(sys.argv) > 3 else 0.05
 FILES = [(101, "sunset.jpg", 512 * 1024), (102, "beach.jpg", 768 * 1024),
          (103, "notes.txt", 2 * 1024)]
-CHUNK, DELAY = 16 * 1024, 0.05  # ~320 KiB/s: visible progress
+CHUNK = 16 * 1024  # visible progress under the throttle
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print("%s %s" % (self.command, self.path), flush=True)
+        stamp = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        print("%s %s %s" % (stamp, self.command, self.path), flush=True)
 
     def _json(self, obj):
         body = json.dumps(obj).encode()

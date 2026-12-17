@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
 # End-to-end run of the Android edition on a Waydroid VM reached through
 # bombshell: pushes and starts the mock Memories server inside the VM,
-# builds and installs the debug APK, launches the app, types the share
-# link, presses Synchronize, waits for the screen to settle and keeps the
-# captures; it also asserts the share-link field and the folder button grey
-# out during the run and come back after.  Exits non-zero when a step fails.
+# builds and installs the debug APK, then drives the app the way a person
+# would — wipes the app data (a fresh install every run), picks the target
+# folder through the system picker (create folder → USE THIS FOLDER →
+# allow), types the share link, presses Synchronize, waits for the screen to
+# settle and keeps the captures; asserts the inputs grey out during the run
+# and come back after, then *changes* the folder through the picker again
+# and re-syncs into the new one, checking both folders on disk.  Exits
+# non-zero when a step fails.
 #
 # Usage: NCAS_ANDROID_E2E_VM=<bombshell vm> scripts/android-e2e.sh [artifacts-dir]
-#        (default artifacts dir /tmp/ncas-android-e2e; E2E_PORT overrides the
-#        mock port, default 67 — see the comment at its definition)
+#        (skips when NCAS_ANDROID_E2E_VM is unset; default artifacts dir
+#        /tmp/ncas-android-e2e; E2E_PORT overrides the mock port — see the
+#        comment at its definition)
 #
 # The VM must have a running Waydroid session (docs/Android.md -> Starting and
-# stopping the Android session) and the app's target folder must have been
-# granted once by hand: the persistable grant survives reinstalls, but the
-# script does not drive the system folder picker.  There is no network
-# between the build machine and the VM, so the mock server runs inside the
-# VM and the album link points at the VM's waydroid-bridge address — the
-# address the Android container (own netns, own IP on the bridge) uses to
-# reach the VM host; discovered at runtime, no env var for the album.
+# stopping the Android session).  Each run wipes the app's data, so the target
+# folder is always granted through the system picker, which the script drives
+# (create folder → USE THIS FOLDER → ALLOW); no by-hand grant is needed.
+# There is no network between the build machine and the VM, so the mock
+# server runs inside the VM and the album link points at the VM's waydroid-
+# bridge address — the address the Android container (own netns, own IP on the
+# bridge) uses to reach the VM host; discovered at runtime, no env var for the
+# album.
 #
 # Needs here: bombshell-client, base64, ImageMagick (`magick`), a JDK 17+
 # and the Android SDK (ANDROID_HOME).  On the VM: python3, curl, xdotool,
@@ -38,7 +44,13 @@ PORT=${E2E_PORT:-8899}
 PKG=com.ruddo.nextcloudalbumsync
 APK="$REPO/android/app/build/outputs/apk/debug/app-debug.apk"
 
-[ -n "$VM" ] || { echo "NCAS_ANDROID_E2E_VM not set: the bombshell VM that runs the app" >&2; exit 1; }
+# Opt-in by VM name: without the env var there is nothing to run against,
+# so the runner skips instead of failing (the Jenkins pipeline does not
+# run this suite; humans and cron do, when a VM is around).
+if [ -z "$VM" ]; then
+    echo "skipping: NCAS_ANDROID_E2E_VM (the Waydroid VM) is not set"
+    exit 0
+fi
 
 rm -rf "$ART"
 mkdir -p "$ART"
@@ -65,6 +77,77 @@ ae() { magick compare -metric AE "$1" "$2" null: 2>&1 | awk '$1 ~ /^[0-9.]+$/ {p
 # Compare the screen region below the input fields: the (possibly blinking)
 # text cursor lives above it and would alias against the poll interval.
 crop() { magick "$1" -crop 1024x500+0+260 +repage "$2"; }
+# Wait for the Android UI to settle: a rendered, *stable* frame.  A
+# half-booted surface is uniform black and the boot animation changes every
+# frame; two identical captures in a row mean the desktop (or whatever panel
+# the system shows) is really there.  Leaves the last capture at
+# $ART/.ui.png for diagnosis.
+wait_ui_stable() {
+    local prev="" i sd
+    for i in $(seq 1 90); do
+        shot "$ART/.ui.png"
+        sd=$(magick "$ART/.ui.png" -format '%[fx:int(255*standard_deviation)]' info:)
+        if [ "${sd:-0}" -gt 5 ] && [ -n "$prev" ] \
+            && [ "$(ae "$ART/.ui.png" "$prev")" -lt 500 ]; then
+            return 0
+        fi
+        # The previous frame lives under a fixed name: $prev is empty on
+        # the first pass and a cp to "" can never succeed.
+        cp "$ART/.ui.png" "$ART/.prev-ui.png"
+        prev="$ART/.prev-ui.png"
+        sleep 1
+    done
+    echo "no stable rendered UI on the wlroots window (see $ART/.ui.png)" >&2
+    return 1
+}
+# One synthetic tap, like a person at the screen: move the pointer to the
+# window-relative point and click.  Everything else waits on pixels or on
+# the mock's log, never on a fixed sleep.
+tap() {
+    bs "DISPLAY=:0 xdotool mousemove --window $W $1 $2 click 1" > /dev/null 2>&1
+    sleep "$3"
+}
+# Two distinct target folders per run, named after the run's start second.
+TS=$(date +%s)
+FOLD_A="E2eA$TS"
+FOLD_B="E2eB$TS"
+# Grant a *new* folder, the way a person does it: the picker's Choose/Change
+# button, up to the device root via the breadcrumb (the root itself is
+# privacy-protected and cannot be granted), CREATE NEW FOLDER, type the
+# name, OK (the picker lands inside the new folder), USE THIS FOLDER, and
+# ALLOW on the grant dialog when it appears.  $1 = folder name.
+grant_folder() {
+    tap 936 278 2.5          # Choose (fresh) / Change (already granted)
+    wait_ui_stable || return 1
+    tap 130 84 2             # breadcrumb: device root
+    wait_ui_stable || return 1
+    tap 870 274 2            # CREATE NEW FOLDER
+    wait_ui_stable || return 1
+    bs 'DISPLAY=:0 setxkbmap us'
+    bs "DISPLAY=:0 xdotool type --delay 20 $1"
+    sleep 0.5
+    tap 722 252 2            # OK in the New folder dialog
+    wait_ui_stable || return 1
+    tap 512 684 2            # USE THIS FOLDER
+    wait_ui_stable || return 1
+    shot "$ART/.grant.png"
+    # The grant dialog is a grey band over the dark picker; its vertical
+    # position varies with what is behind it, so no fixed crop works.  Find
+    # the band by row means (grey ~56; the bright USE THIS FOLDER bar and the
+    # dark background fall outside the 35..120 window) and tap ALLOW — the
+    # right-hand button, ~24 px above the band's bottom — once the band is
+    # tall enough to be a dialog.
+    band=$(magick "$ART/.grant.png" -colorspace Gray -resize 1x768! txt:- \
+        | awk 'NR>1 {v=$2; gsub(/[()]/,"",v); v+=0;
+                if (v>35 && v<120) {
+                    if (s=="" || NR!=p+1) {s=NR; n=1} else {n++}
+                    if (n>bn) {bs=s; bn=n}
+                } else s=""
+                p=NR}
+               END {if (bn>60) print bs+bn-2}')
+    [ -n "$band" ] && tap 770 $((band - 24)) 2
+    wait_ui_stable || return 1
+}
 
 cleanup() {
     bs 'kill "$(cat /tmp/ncas-e2e-mock.pid 2>/dev/null)" 2>/dev/null || true; waydroid show-full-ui' \
@@ -78,6 +161,9 @@ W=$(bs 'DISPLAY=:0 xwininfo -root -tree 2>/dev/null' \
     | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "wlroots.*/\1/p' | head -1)
 [ -n "$W" ] || { echo "no wlroots window on $VM" >&2; exit 1; }
 trap cleanup EXIT
+# Wait for the Android desktop (or panel) to be really on screen before
+# starting: a RUNNING session can still be mid-boot.
+wait_ui_stable || exit 1
 
 # The address the app must use: the VM's address on the waydroid bridge.
 # The Android container sits on the same bridge with its own IP and reaches
@@ -85,8 +171,15 @@ trap cleanup EXIT
 # container's packets (2026-12-17: a SYN to eth0 never reached the
 # listener and the app hung on the album listing).  Discovered at runtime;
 # NCAS_ANDROID_E2E_HOST overrides.
-BRIDGE=$(bs 'ip -4 -o addr show scope global dev waydroid0' \
-    | awk '{print $4}' | cut -d/ -f1 | head -1)
+# One-shot discovery has come back empty once (VM/bombshell blip): retry a
+# few times before failing.
+BRIDGE=""
+for _ in 1 2 3; do
+    BRIDGE=$(bs 'ip -4 -o addr show scope global dev waydroid0' \
+        | awk '{print $4}' | cut -d/ -f1 | head -1) || true
+    if [ -n "$BRIDGE" ]; then break; fi
+    sleep 1
+done
 [ -n "$BRIDGE" ] || { echo "no waydroid0 bridge address on $VM" >&2; exit 1; }
 HOST=${NCAS_ANDROID_E2E_HOST:-$BRIDGE}
 URL="http://$HOST:$PORT/apps/memories/a/e2e-token"
@@ -103,10 +196,19 @@ if [ -n "$chain" ] && ! printf '%s\n' "$chain" | grep -q "dport $PORT"; then
 fi
 
 # --- mock Memories server inside the VM (three small files, throttled) ---
+# E2E_DELAY widens the per-16-KiB-chunk pause: the busy window has to be
+# longer than the capture lag, or the run finishes before the busy shot.
+E2E_DELAY=${E2E_DELAY:-0.2}
 base64 -w0 "$REPO/scripts/mock-memories.py" \
     | bombshell-client "$VM" sh -c 'base64 -d > /tmp/ncas-e2e-mock.py'
 bs 'if [ -f /tmp/ncas-e2e-mock.pid ]; then kill "$(cat /tmp/ncas-e2e-mock.pid)" 2>/dev/null || true; fi'
-bs "nohup python3 /tmp/ncas-e2e-mock.py $PORT 0.0.0.0 >/tmp/ncas-e2e-mock.log 2>&1 </dev/null & echo \$! > /tmp/ncas-e2e-mock.pid"
+# Kill orphans too: a mock left over from a crashed run would answer on the
+# port with whatever throttle it was started with.  The bracket in the
+# pattern keeps pkill from matching the shell that runs it (whose command
+# line carries the pattern) — without it the remote shell kills itself and
+# the bombshell channel dies with it.
+bs "pkill -f 'ncas-e2e[-]mock.py' 2>/dev/null || true"
+bs "nohup python3 /tmp/ncas-e2e-mock.py $PORT 0.0.0.0 $E2E_DELAY >/tmp/ncas-e2e-mock.log 2>&1 </dev/null & echo \$! > /tmp/ncas-e2e-mock.pid"
 sleep 1
 code=$(bs "curl -s -m 5 -o /dev/null -w '%{http_code}' 'http://$HOST:$PORT/apps/memories/api/days'" || true)
 if [ "$code" != 200 ]; then
@@ -124,10 +226,31 @@ fi
 export JAVA_HOME=${JAVA_HOME:-/usr/lib/jvm/java-25-openjdk}
 export ANDROID_HOME=${ANDROID_HOME:-$REPO/.android-sdk}
 (cd "$REPO/android" && ./gradlew assembleDebug --console=plain -q)
-cat "$APK" | bombshell-client "$VM" tee /home/user/app-debug.apk > /dev/null
+# Bounded: a clogged qrexec channel used to hang this forever — it was the
+# one remote call without a timeout — while the VM sat on a stale screen.
+timeout -s KILL 300 bombshell-client "$VM" tee /home/user/app-debug.apk < "$APK" > /dev/null
 bs 'waydroid-install-apk /home/user/app-debug.apk'
+# A fresh install every run: no folder grant and no leftover state, so the
+# picker leg below always exercises the first-run path.
+bs "sudo -n waydroid shell pm clear $PKG"
 bs "waydroid app launch $PKG"
 sleep 4
+
+# The app UI has to settle the same way the desktop did before we tap it.
+wait_ui_stable || exit 1
+
+# Fresh-install oracle: nothing granted, so Synchronize is a dark disabled
+# pill.  A bright pill here would mean the wipe did not happen.
+shot "$ART/00-fresh.png"
+read -r fr fg fb <<< "$(magick "$ART/00-fresh.png" -crop 120x20+200+336 +repage \
+    -resize 1x1 -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]' info:)"
+[ "$fr" -lt 100 ] || {
+    echo "fresh state wrong: Synchronize pill bright (rgb $fr $fg $fb) —" \
+         "the app still has a folder grant; pm clear failed?" >&2
+    exit 1; }
+
+# --- grant the target folder through the system picker ---
+grant_folder "$FOLD_A" || { echo "folder grant leg failed (see $ART/.ui.png)" >&2; exit 1; }
 
 # --- type the share link; the keymap must be us or the guest decodes colemak ---
 bs 'DISPLAY=:0 setxkbmap us'
@@ -142,11 +265,20 @@ sleep 0.5
 # Android — docs/Android.md); with the app in foreground and no keyboard open the
 # same tap would finish the activity, so both steps are verified by pixel:
 # the keyboard's key row is mid-grey (~60), the app background near-black
-# (~20).
+# (~20).  A first launch after boot can be slow: retry the tap until the
+# keyboard shows up (bounded), instead of failing on the first miss.
 patch_r() { magick "$1" -crop 20x20+502+590 +repage -resize 1x1 -format '%[fx:int(255*r)]' info:; }
-shot "$ART/.ime.png"
-[ "$(patch_r "$ART/.ime.png")" -gt 40 ] || {
-    echo "soft keyboard did not open after tapping the source field" >&2; exit 1; }
+ime_open=0
+for _ in 1 2 3 4 5; do
+    shot "$ART/.ime.png"
+    if [ "$(patch_r "$ART/.ime.png")" -gt 40 ]; then ime_open=1; break; fi
+    bs "DISPLAY=:0 xdotool mousemove --window $W 512 167 click 1"
+    sleep 1
+done
+if [ "$ime_open" -ne 1 ]; then
+    echo "soft keyboard did not open after tapping the source field" >&2
+    exit 1
+fi
 bs "DISPLAY=:0 xdotool mousemove --window $W 512 741 click 1"
 sleep 0.7
 shot "$ART/01-typed.png"
@@ -168,18 +300,43 @@ if [ "$r" -lt 140 ] || [ "$b" -lt 200 ]; then
     exit 1
 fi
 
-# Empty our own mock artifacts from the granted target folder so every run
-# exercises the download path instead of an incremental no-op.  The SAF tree
-# physically lives in the container's media tree under ~/.local/share/waydroid
-# on the VM, owned by Android uids — needs passwordless sudo there; without
-# it the run stays a no-op and the oracle below reports that (docs/Android.md).
-bs 'sudo find ~/.local/share/waydroid/data/media -type f \( -name sunset.jpg -o -name beach.jpg -o -name notes.txt \) -delete 2>/dev/null' \
-    || true
+# The granted folder was just created empty, so the run always exercises the
+# download path (an unchanged target would be an incremental no-op).
 
 # --- run the sync; capture the busy and finished states ---
-bs "DISPLAY=:0 xdotool mousemove --window $W 512 346 click 1"
-sleep 2
+# grep -c prints 0 and exits 1 when there is none: `|| true`, never
+# `|| echo 0`, or the count gains a second line and breaks the arithmetic.
+BASE=$(bs 'grep -c "/api/stream/" /tmp/ncas-e2e-mock.log' 2>/dev/null || true)
+BASE=${BASE:-0}
+tap 512 346 1
+# Server truth, not a fixed sleep: the first stream request proves the run
+# started, and the busy shot lands one second into it (the throttle keeps a
+# 1.3 MiB run in flight for ~17 s, so capture lag cannot outrun it).  A
+# missed tap or an app stuck on a stale screen shows up here as a timeout
+# instead of a confusing pixel failure further down.
+started=0
+for _ in $(seq 1 60); do
+    n=$(bs 'grep -c "/api/stream/" /tmp/ncas-e2e-mock.log' || true)
+    if [ "${n:-0}" -ge $((BASE + 1)) ]; then started=1; break; fi
+    sleep 1
+done
+[ "$started" -eq 1 ] || {
+    echo "the app never started a download (no stream request in 60 s) —" >&2
+    echo "the tap missed, or the app is stuck on a stale screen" >&2
+    exit 1; }
+sleep 1
 shot "$ART/02-busy.png"
+
+# The busy capture must show the run in flight: the Synchronize button is a
+# dark disabled pill while busy and bright purple again when finished.  A
+# bright pill here means the run finished before the capture — a throttle
+# or timing problem, not a UI one.
+read -r br bg bb <<< "$(magick "$ART/02-busy.png" -crop 120x20+200+336 +repage \
+    -resize 1x1 -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]' info:)"
+[ "$br" -lt 100 ] || {
+    echo "run finished before the busy capture (button patch rgb $br $bg $bb) —" \
+         "raise E2E_DELAY or check the mock throttle" >&2
+    exit 1; }
 
 # --- wait for the screen to settle (three identical captures in a row) ---
 stable=0
@@ -256,5 +413,42 @@ done
 [ "$(btn_red "$ART/02-busy.png")" -lt 100 ] || {
     echo "folder button not greyed out while busy" >&2
     exit 1; }
+[ "$(btn_red "$ART/03-finished.png")" -gt 140 ] || {
+    echo "folder button not re-enabled on the finished screen" >&2
+    exit 1; }
+
+# --- change the folder: a person taps Change and picks another tree ---
+grant_folder "$FOLD_B" || {
+    echo "folder-change leg failed (see $ART/.ui.png)" >&2; exit 1; }
+# The share link survived the change and the new tree is granted, so
+# Synchronize is bright again without touching the field.
+shot "$ART/04-changed.png"
+read -r cr cg cb <<< "$(magick "$ART/04-changed.png" -crop 120x20+200+336 +repage \
+    -resize 1x1 -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)]' info:)"
+[ "$cr" -gt 140 ] || {
+    echo "after the folder change Synchronize is dark (rgb $cr $cg $cb) —" \
+         "the new grant did not take" >&2
+    exit 1; }
+
+# --- re-sync into the new folder ---
+BASE2=$(bs 'grep -c "/api/stream/" /tmp/ncas-e2e-mock.log' 2>/dev/null || true)
+BASE2=${BASE2:-0}
+tap 512 346 1
+for _ in $(seq 1 60); do
+    n=$(bs 'grep -c "/api/stream/" /tmp/ncas-e2e-mock.log' || true)
+    [ "${n:-0}" -ge $((BASE2 + 1)) ] && break
+    sleep 1
+done
+[ "${n:-0}" -ge $((BASE2 + 1)) ] || {
+    echo "the second run never started a download" >&2; exit 1; }
+sleep 14
+shot "$ART/05-resync.png"
+
+# Disk truth: both folders hold the album.  The change copies, it does not
+# move: the first run's files stay where they were.
+for f in "$FOLD_A" "$FOLD_B"; do
+    c=$(bs "sudo find ~/.local/share/waydroid/data/media/0/$f -type f 2>/dev/null | wc -l" || echo 0)
+    [ "${c:-0}" -eq 3 ] || { echo "$f holds $c files, expected 3" >&2; exit 1; }
+done
 
 echo "E2E ok — captures in $ART"

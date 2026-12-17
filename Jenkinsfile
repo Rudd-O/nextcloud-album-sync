@@ -35,7 +35,9 @@
 // JAVA_COMPILER capability, which the headless JRE does not provide;
 // -devel owns bin/javac in the same /usr/lib/jvm tree), clippy
 // (the Fedora RPM behind the `cargo clippy` subcommand), sccache
-// (the content-keyed compile cache behind RUSTC_WRAPPER) and
+// (the content-keyed compile cache behind RUSTC_WRAPPER), xdotool,
+// ImageMagick and xorg-x11-server-Xvfb (the headless GTK end-to-end run
+// in the linux lane) and
 // rust-std-static-x86_64-pc-windows-gnu (the windows cross std — Fedora
 // ships no rustup-managed toolchain on the agent).  The agent
 // provisions the Android SDK into ~/.local/android-sdk via
@@ -166,6 +168,8 @@ pipeline {
 								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
 								                  'java-25-openjdk-devel', 'clippy',
 								                  'sccache',
+								                  'xdotool', 'ImageMagick',
+								                  'xorg-x11-server-Xvfb',
 								                  'rust-std-static-x86_64-pc-windows-gnu'])
 							}
 							sh '''
@@ -245,6 +249,20 @@ pipeline {
 										mkdir -p dist
 										cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
 											"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+									'''
+									sh '''
+										# The headless end-to-end run of the edition just
+										# built, as its own step.  Still inside the lane
+										# lock: two jobs on one node must not fight over
+										# the Xvfb display or the artifacts dir.  The
+										# binary comes from the lane's target dir, not
+										# the repo's.  DISPLAY is cleared so the suite
+										# always takes its Xvfb path, headless, even on
+										# an agent that exports one.
+										env -u DISPLAY \
+										NCAS_GTK_E2E_BIN="$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
+										E2E_DISPLAY=":$((BUILD_NUMBER % 90 + 10))" \
+										scripts/gtk-e2e.sh "$WORKSPACE/e2e-gtk"
 									'''
 								}
 							}

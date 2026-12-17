@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Headless end-to-end run of the GTK4 edition: a nested X session (Xephyr
-# when there is a desktop to nest into, otherwise Xvfb), a mock Memories
-# server, and the app driven with xdotool while screenshots land in an
-# artifacts directory; it also asserts the share-link entry and the folder
-# button grey out during the run and come back after.  Exits non-zero when
-# a step fails.
+# when there is a desktop to nest into, so a human can watch; Xvfb
+# otherwise), a mock Memories server, and the app driven with xdotool
+# while screenshots land in an artifacts directory; it also asserts the
+# share-link entry and the folder button grey out during the run and come
+# back after.  Exits non-zero when a step fails.
 #
-# Usage: scripts/gtk-e2e.sh [artifacts-dir]     (default /tmp/ncas-e2e)
+# Usage: scripts/gtk-e2e.sh [artifacts-dir]     (default:
+#        ${XDG_CACHE_HOME:-$HOME/.cache}/ncas-gtk-e2e)
+#        NCAS_GTK_E2E_BIN overrides the app under test (the Jenkins linux
+#        lane points it at the lane's release build); E2E_DISPLAY overrides
+#        the nested-X display number.
 #
 # Needs: xdotool, ImageMagick (`import`), Xephyr or Xvfb, python3, and a
 # built `target/release/nextcloud-album-sync`.  The click coordinates below
@@ -16,7 +20,13 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-ART=${1:-/tmp/ncas-e2e}
+# The app under test: the lane's release build on the build agent, or a
+# local cargo build by default.
+BIN=${NCAS_GTK_E2E_BIN:-$REPO/target/release/nextcloud-album-sync}
+# Default artifacts dir in the user cache, not /tmp: the sync target lives
+# under it and the engine's low-space guard refuses targets whose volume
+# has less than 1 GiB free — a tmpfs-backed /tmp can be smaller than that.
+ART=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/ncas-gtk-e2e}
 RT="$ART/rt"          # empty XDG_RUNTIME_DIR: keeps the app off the
                       # developer session bus, so the folder dialog stays
                       # in-session instead of popping up on a real desktop
@@ -31,7 +41,8 @@ mkdir -p "$RT" "$TARGET"
 python3 "$REPO/scripts/mock-memories.py" "$PORT" > "$ART/mock.log" 2>&1 &
 MOCK=$!
 
-# --- nested X session ---
+# --- nested X session: Xephyr into the desktop when there is one (a human
+# --- can watch the run), Xvfb otherwise (CI, bare consoles) ---
 if command -v Xephyr > /dev/null && [ -n "${DISPLAY:-}" ]; then
     Xephyr "$DISP" -screen 1024x768 -ac > "$ART/xephyr.log" 2>&1 &
 else
@@ -42,7 +53,7 @@ sleep 1.5
 
 # --- the app, off every session bus ---
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RT" DISPLAY="$DISP" \
-    NO_AT_BRIDGE=1 "$REPO/target/release/nextcloud-album-sync" \
+    NO_AT_BRIDGE=1 "$BIN" \
     > "$ART/app.log" 2>&1 &
 APP=$!
 cleanup() { kill "$APP" "$MOCK" "$XPROG" 2> /dev/null || true; }

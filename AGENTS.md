@@ -164,7 +164,9 @@ picker, Compose rendering, real network stacks).
    Windows (cross-compiled, the egui edition) and Android (universal APK,
    aligned but unsigned) — and signs the APK with the keystore from the
    Jenkins secret store (that signing step is the only one ever seeing
-   the key, on the node that has the Android SDK).
+   the key, on the node that has the Android SDK).  The Linux lane also
+   runs the headless GTK end-to-end suite (`scripts/gtk-e2e.sh`) on
+   every build.
 8. After a successful build and test, Jenkins pushes the `master` branch
    to GitHub, and pushes the release tag.  Feel free to watch `origin`
    during the run to see the commit and the tag appear, and the

@@ -22,6 +22,19 @@ The desktop measures the volume with `statvfs` / `GetDiskFreeSpaceEx`,
 Android with `StatFs` on the tree's volume; when the free space cannot be
 determined the guard is inactive for the run and the run logs so.
 
+The Jenkins linux lane runs the headless GTK end-to-end suite on every
+build (inside the lane lock; the agent provisions xdotool, ImageMagick
+and Xvfb, and the step clears `DISPLAY` so the lane always uses Xvfb even
+on an agent that exports one).  `scripts/android-e2e.sh` is opt-in: it
+skips when `NCAS_ANDROID_E2E_VM` is unset, and its mock runs with a wider
+throttle (`E2E_DELAY`) so the busy window survives the capture lag; its
+APK push is bounded and its busy shot is timed off the mock's first
+stream request, so hung channels and stale screens fail loudly.  It now
+drives a fresh install and the system picker as well: wipe the app's
+data, create and grant a new folder through the picker, sync, then
+change folder through the picker again, re-sync and check both folders
+on disk.
+
 ## 0.3.0 — 2026-12-17
 
 The release pipeline moved from GitHub Actions to the Jenkins multibranch

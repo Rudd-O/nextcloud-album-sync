@@ -318,7 +318,8 @@ and exits non-zero when any step or assertion fails.  Build first
 (`cargo build --release`).  It runs:
 
 * a nested X session: Xephyr into the running desktop's `DISPLAY` when
-  there is one to nest into, Xvfb otherwise;
+  there is one to nest into — a human can watch the run — Xvfb otherwise;
+  CI clears `DISPLAY` for the step so the lane is always Xvfb;
 * `scripts/mock-memories.py` on a local port (the share link may use
   plain `http://` against it);
 * the app off every session bus (empty `XDG_RUNTIME_DIR`, no
@@ -328,10 +329,11 @@ and exits non-zero when any step or assertion fails.  Build first
 * the `00-idle`, `01-busy` and `02-finished` captures plus assertions on
   the downloaded files, the app log and the captures.
 
-Xephyr-specific traps and conventions:
+Traps and conventions:
 
-* It nests into an existing X server, so a bare console falls back to
-  Xvfb automatically.
+* Xephyr nests into an existing X server, so it needs a desktop session to
+  nest into (`DISPLAY` set); on a bare console the script falls back to
+  Xvfb.
 * Xephyr runs without a window manager, so the app window lands at the
   screen origin deterministically; the click coordinates assume the
   default 520x400 window — re-measure them from a capture when the layout
@@ -348,6 +350,11 @@ Xephyr-specific traps and conventions:
 * Exit codes are not the evidence — read the idle/busy/finished captures.
   And read the script's own status without a pipe (`script > log 2>&1;
   echo $?`): `script | tail` reports the tail's status, not the script's.
+
+The Jenkins linux lane runs this script on every build (inside the lane
+lock, so two jobs on one node never share the display); `NCAS_GTK_E2E_BIN`
+points it at the lane's release binary and `E2E_DISPLAY` at its display
+number.
 
 ## Android app
 

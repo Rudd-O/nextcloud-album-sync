@@ -202,32 +202,44 @@ pushed into the VM and started there — there is no network between the
 build machine and the VM — listening on an unprivileged port (`E2E_PORT`,
 default 8899) that needs the one firewall rule from *Networking* to be
 reachable from the container; the debug APK is built, pushed, installed
-and launched; the share link is
-typed (us keymap, `windowfocus`, one back tap to hide the soft keyboard);
-Synchronize is tapped; the typed, busy and finished screens land in
-`/tmp/ncas-android-e2e` and the run fails loudly when a step does not
-land (pixel probes on the button, the mock log proves the download — a
-hung listing also looks "settled", so settling alone proves nothing).
-The busy capture is also probed for the disabled inputs — the share-link
-field's text brightness and the folder button's pill colour — and the
-finished one for their re-enabling.
-The VM needs a running Waydroid session, the target folder granted once by
-hand (the persistable grant survives reinstalls; the script does not drive
-the system picker) and one firewall rule for the mock's port — container
-traffic to VM-local services is dropped outside ports 53/67 (see
-*Networking*).  The script adds that rule itself when missing, which needs
-passwordless sudo on the VM; without sudo the rule is assumed in place by
-hand: `sudo nft add rule ip qubes waydroid-input iifname "waydroid0" tcp
-dport <port> accept` — ephemeral until a reboot or service restart.  A run
-against an unchanged target folder is an incremental no-op ("Album is up to
-date") without downloads, so the script first empties its own mock
-artifacts (`sunset.jpg`, `beach.jpg`, `notes.txt`) from the granted tree to
-keep every run a download run; the tree physically lives at
-`~/.local/share/waydroid/data/media/0/<folder>` on the VM (the container's
-`/data` is rbind-mounted from there) and its directories are owned by
-Android uids, so the emptying needs passwordless sudo; without sudo a run
-stays a no-op and the oracle says so.  `E2E_PORT` and `NCAS_ANDROID_E2E_HOST`
-override port and address.
+and launched; the app's data is wiped first, so every run starts as a
+fresh install; the run waits for a rendered, stable UI before tapping
+anything, then drives the app the way a person would: Choose, create a
+new folder in the system picker (CREATE NEW FOLDER, type the name, OK —
+the picker lands inside it), USE THIS FOLDER, ALLOW on the grant dialog
+(its vertical position varies, so the script locates its grey band by
+row means and taps the button inside it), type the share link (us
+keymap, `windowfocus`, one back tap to hide the soft keyboard),
+Synchronize; then it changes folder through the picker again (a second,
+distinct new folder), re-syncs, and checks on disk that both folders
+hold the album — the change copies, it does not move.  The fresh, typed,
+busy and finished screens land in `/tmp/ncas-android-e2e` and the run
+fails loudly when a step does not land (pixel probes on the button, the
+mock log proves the download — a hung listing also looks "settled", so
+settling alone proves nothing).  The busy capture is also probed for the
+disabled inputs — the share-link field's text brightness and the folder
+button's pill colour — and the finished one for their re-enabling.
+The VM needs a running Waydroid session and one firewall rule for the
+mock's port — container traffic to VM-local services is dropped outside
+ports 53/67 (see *Networking*).  The script adds that rule itself when
+missing, which needs passwordless sudo on the VM; without sudo the rule
+is assumed in place by hand: `sudo nft add rule ip qubes waydroid-input
+iifname "waydroid0" tcp dport <port> accept` — ephemeral until a reboot
+or service restart.  The disk oracle reads the tree where it physically
+lives, `~/.local/share/waydroid/data/media/0/<folder>` on the VM (the
+container's `/data` is rbind-mounted from there), owned by Android uids,
+so that check needs passwordless sudo.  `E2E_PORT` and
+`NCAS_ANDROID_E2E_HOST` override port and address.
+The suite is opt-in: without `NCAS_ANDROID_E2E_VM` it skips instead of
+failing, and the Jenkins pipeline does not run it.  The busy window is
+kept wide with `E2E_DELAY` (the per-16-KiB-chunk pause, default 0.2 s
+here — ~80 KiB/s), so a run cannot finish before the busy capture.
+Two further hardenings born of hung runs: the APK push is bounded (a
+clogged qrexec channel used to hang it forever — it was the one remote
+call without a timeout), and the busy shot is timed off the mock's first
+stream request instead of a fixed sleep, so a missed tap or a stale
+screen surfaces as a timeout there rather than a confusing pixel failure
+further down.
 
 ## File transfer to and from Android
 
