@@ -2,12 +2,14 @@
 @Library('shared-jenkins-libraries@master') _
 
 // Build and test every push on the 'rust && android' agent; on a version tag
-// (v<major>.<minor>.<micro>) additionally cut the GitHub release: master
-// creates the draft release with the CHANGES.md notes, the agent builds the
-// three editions (Android aligned-but-unsigned, via ANDROID_UNSIGNED=1), and
-// master signs the APK and publishes — the keystore secrets are materialized
-// only inside master's withCredentials step, so the build agent never sees
-// them.  See AGENTS.md -> Releasing.
+// (v<major>.<minor>.<micro>) additionally cut the GitHub release: the agent
+// builds the three editions (Android aligned-but-unsigned, via
+// ANDROID_UNSIGNED=1), then master creates the draft release with the
+// CHANGES.md notes, signs the APK and publishes — the draft only ever exists
+// between a successful build and the publish flip, so a failed build leaves
+// nothing behind.  The keystore secrets are materialized only inside
+// master's withCredentials step, so the build agent never sees them.  See
+// AGENTS.md -> Releasing.
 //
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
@@ -78,27 +80,6 @@ pipeline {
 				}
 			}
 		}
-		stage('Release draft') {
-			when {
-				expression { return env.RELEASE_TAG != '' }
-			}
-			steps {
-				dir('src') {
-					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
-						sh '''
-							set -eu
-							TAG="$RELEASE_TAG"
-							awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
-								CHANGES.md > notes.md || true
-							[ -s notes.md ] || echo "Release ${TAG}." > notes.md
-							gh release view "$TAG" > /dev/null 2>&1 \
-								|| gh release create "$TAG" --draft \
-									--title "$TAG" --notes-file notes.md
-						'''
-					}
-				}
-			}
-		}
 		stage('Build and test') {
 			agent { label 'rust && android' }
 			steps {
@@ -136,6 +117,30 @@ pipeline {
 						file dist/*
 					'''
 					stash includes: 'dist/*', name: 'dist'
+				}
+			}
+		}
+		// The draft exists only from here on: a build that fails must not
+		// leave an empty draft behind, and the draft is only ever a holding
+		// place between the first asset upload and the publish flip.
+		stage('Release draft') {
+			when {
+				expression { return env.RELEASE_TAG != '' }
+			}
+			steps {
+				dir('src') {
+					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+						sh '''
+							set -eu
+							TAG="$RELEASE_TAG"
+							awk -v v="${TAG#v}" '/^## / { inside = ($2 == v); next } inside' \
+								CHANGES.md > notes.md || true
+							[ -s notes.md ] || echo "Release ${TAG}." > notes.md
+							gh release view "$TAG" > /dev/null 2>&1 \
+								|| gh release create "$TAG" --draft \
+									--title "$TAG" --notes-file notes.md
+						'''
+					}
 				}
 			}
 		}
