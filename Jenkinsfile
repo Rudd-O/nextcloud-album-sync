@@ -12,7 +12,8 @@
 // concurrent-safe by construction (one CARGO_TARGET_DIR lane each,
 // sccache between them, cargo's own target locks) and Gradle manages
 // its own daemons, so the master and tag jobs of one push may overlap
-// on the agent.  The agent builds the three
+// on the agent, and the four build lanes within one job run
+// concurrently.  The agent builds the three
 // editions (Android aligned-but-
 // unsigned, via ANDROID_UNSIGNED=1), then signs the APK with the keystore
 // from the Jenkins secret store — build+test and sign are separate stages
@@ -124,21 +125,26 @@ pipeline {
 		}
 		stage('Build and test') {
 			agent { label 'rust && android' }
-			// The agent-side SDK location, set once for every sub-stage
+			// The agent-side SDK location, set once for the whole stage
 			// (setup-android.sh installs there; AGP and build-android.sh
 			// resolve it from here).  Plus the compile cache: sccache keys
 			// rustc outputs by content, so one cache serves every lane,
-			// workspace and job.  Each cargo sub-stage points
+			// workspace and job.  Each cargo branch points
 			// CARGO_TARGET_DIR at its own lane directory under
 			// ~/.cache/rust/<project>/ — separate target dirs, separate
-			// cargo locks, so concurrent cargo sessions (two jobs sharing
-			// the agent) never block or corrupt each other.
+			// cargo locks, so concurrent cargo sessions (the parallel
+			// branches below, or two jobs sharing the agent) never block
+			// or corrupt each other.
 			environment {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
 				RUSTC_WRAPPER = "sccache"
 				SCCACHE_DIR = "${HOME}/.cache/sccache"
 			}
-			// One sub-stage per step, so a failure names the step that died.
+			// Provision first (the one locked step), then the four lanes
+			// concurrently, then Collect.  Each cargo branch owns its
+			// target-dir lane and the android branch owns the Gradle
+			// project, so the lanes share no lock-worthy resource; a
+			// failing branch names itself in the log.
 			stages {
 				stage('Provision toolchain') {
 					steps {
@@ -174,66 +180,60 @@ pipeline {
 						}
 					}
 				}
-				stage('Cargo test') {
-					steps {
-						sh '''
-							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
-							cargo test
-						'''
-					}
-				}
-				stage('Clippy') {
-					steps {
-						sh '''
-							# The host check shares the test lane (dev-profile
-							# namespace); the windows check takes the windows
-							# lane.  cargo clippy routes workspace crates
-							# through clippy-driver and everything else through
-							# RUSTC_WRAPPER, so the dependency checks land in
-							# the sccache cache like any other compilation.
-							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
-							cargo clippy --all-targets
-							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
-							cargo clippy --target x86_64-pc-windows-gnu --all-targets
-						'''
-					}
-				}
-				stage('Gradle tests') {
-					steps {
-						sh '''
-							# AGP finds the SDK through the stage-level
-							# ANDROID_HOME (or local.properties).
-							export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-							(cd android && ./gradlew testDebugUnitTest --console=plain)
-						'''
-					}
-				}
-				stage('Build linux') {
-					steps {
-						sh '''
-							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
-							cargo build --release
-							mkdir -p dist
-							cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
-								"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-						'''
-					}
-				}
-				stage('Build windows') {
-					steps {
-						sh '''
-							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
-							cargo build --release --target x86_64-pc-windows-gnu
-							cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
-								"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-						'''
-					}
-				}
-				stage('Build android (unsigned)') {
-					steps {
-						sh '''
-							ANDROID_UNSIGNED=1 ./scripts/build-android.sh
-						'''
+				stage('Build and test (parallel)') {
+					// A failing branch aborts its siblings: the build fails
+					// either way, so letting them finish would only burn
+					// the agent.
+					failFast true
+					parallel {
+						stage('test') {
+							steps {
+								sh '''
+									# cargo clippy routes workspace crates
+									# through clippy-driver and everything
+									# else through RUSTC_WRAPPER, so the
+									# dependency checks land in the sccache
+									# cache like any other compilation.
+									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
+									cargo test
+									cargo clippy --all-targets
+								'''
+							}
+						}
+						stage('windows') {
+							steps {
+								sh '''
+									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
+									cargo clippy --target x86_64-pc-windows-gnu --all-targets
+									cargo build --release --target x86_64-pc-windows-gnu
+									mkdir -p dist
+									cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
+										"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+								'''
+							}
+						}
+						stage('linux') {
+							steps {
+								sh '''
+									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
+									cargo build --release
+									mkdir -p dist
+									cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
+										"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+								'''
+							}
+						}
+						stage('android') {
+							steps {
+								sh '''
+									# AGP finds the SDK through the stage-level
+									# ANDROID_HOME (or local.properties).
+									export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+									(cd android && ./gradlew testDebugUnitTest --console=plain)
+									ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+								'''
+							}
+						}
 					}
 				}
 				stage('Collect artifacts') {
