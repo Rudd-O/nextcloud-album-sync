@@ -17,9 +17,11 @@
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
 // and 'android-release-keystore-pass' (secret text); the master node needs
-// gh and git; the agent node needs rust, a JDK and an Android SDK with
-// build-tools (preinstalled, RPM-provisioned — the pipeline installs no
-// software anywhere) plus dnf for the rest.
+// gh and git; the agent node needs rust and an Android SDK with build-tools
+// (preinstalled, RPM-provisioned — nothing is installed on the master);
+// dnf covers the rest there: gtk4-devel, mingw64-gcc and the JDK
+// (java-25-openjdk-headless — Gradle compiles through the in-process
+// compiler API, so the javac binary from -devel is not needed).
 pipeline {
 	agent { label 'master' }
 	options {
@@ -90,7 +92,7 @@ pipeline {
 				dir('src') {
 					unstash 'source'
 					script {
-						funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc'])
+						funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc', 'java-25-openjdk-headless'])
 					}
 					sh '''
 						set -eu
