@@ -306,6 +306,16 @@ hit so far:
   synchronize), screenshots in the artifacts dir and assertions on the
   downloaded files and the app log; it exits non-zero on any failure.
 
+## Android app
+
+The Android app is a native Kotlin app with a Material Design 3 interface
+that follows your system light/dark setting.  It needs no permissions
+beyond network access: the target folder is picked with the system folder
+picker ("Choose folder…"), and Android remembers the choice for the next
+sync — no "All files access" grant, no typed paths.  Pasting works like
+everywhere else on Android (long-press → Paste, or the keyboard's
+clipboard).
+
 ## On-device testing
 
 End-to-end verification of the Android app happens on a remote Waydroid

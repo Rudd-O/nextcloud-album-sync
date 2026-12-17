@@ -38,7 +38,7 @@ Prebuilt binaries are attached to every
 * `nextcloud-album-sync-<version>-android.apk` — Android (any architecture)
 
 macOS has no prebuilt binaries: the CI macOS runners are in short supply and
-a release must not gate on them. Build it on your own Mac instead — see
+a release cannot wait on them. Build it on your own Mac instead — see
 *Building from source* below and [Developer.md](Developer.md).
 
 There is **no installer** — the app is a single portable binary you can
@@ -46,11 +46,10 @@ run directly: download the asset for your platform and run it.
 
 ### Windows x64
 
-Download the `.exe` and double-click it. It is
-self-contained (TLS via the Windows schannel API, OpenGL loaded at
-runtime); the only prerequisite is a graphics driver. The binary is not
-code-signed, so SmartScreen may show a warning — choose *More info* →
-*Run anyway*.
+Download the `.exe` and double-click it.
+
+The program is not code-signed, so Windows SmartScreen may show a warning
+— choose *More info* → *Run anyway*.
 
 ### Linux x64
 
@@ -61,11 +60,9 @@ chmod +x nextcloud-album-sync-*-linux-x86_64
 ./nextcloud-album-sync-*-linux-x86_64
 ```
 
-The Linux binary is dynamically linked against the system OpenSSL, glibc
-(built on Ubuntu 24.04 / glibc 2.39) and the system GTK4 — the Linux
-edition is the GTK4 front-end, for native widgets and theming — so any
-recent mainstream distribution works; minimal installs need the
-`libgtk-4-1` package. It runs under both X11 and Wayland.
+You need to have GTK 4 installed on your system (most Linux distros
+carry it by default) and OpenSSL.  In general any Linux distribution
+after Ubuntu 24.04 should work.  It runs under both X11 and Wayland.
 
 ### Mac OS (Apple Silicon or Intel)
 
@@ -86,19 +83,18 @@ without any Gatekeeper dance.
 
 Download the `.apk` (it is universal — it runs on any phone architecture)
 and sideload it — open it with your phone's file manager or via
-`adb install`; Android will ask you to
-allow installing outside the store (the usual "unknown sources"
-confirmation). The app is not on any store and is signed with a
-self-made key — fine for sideloading; an update signed with a different
-key would require reinstalling.
+`adb install`;
 
-The Android app is a native Kotlin app with a Material Design 3 interface
-that follows your system light/dark setting. It needs no permissions
-beyond network access: the target folder is
-picked with the system folder picker ("Choose folder…"), and Android
-remembers the choice for the next sync — no "All files access" grant, no
-typed paths. Pasting works like everywhere else on Android (long-press →
-Paste, or the keyboard's clipboard).
+Android will ask you to allow installing outside the store (the usual
+"unknown sources" confirmation). The app is not on any store and is signed
+with a self-made key — fine for sideloading; an update signed with a
+different key would require reinstalling.
+
+The Android app needs no permissions beyond network access: the target
+folder is picked with the system folder picker and remembered for the
+next sync.  The app's implementation (Kotlin + Compose, Material Design 3,
+the picker's URI grant, pasting) is described in Developer.md →
+*Android app*.
 
 Two Android caveats: the sync runs while the app is in the foreground
 (Android may stop it in the background — a **Cancel** button stops it on
