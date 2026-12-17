@@ -142,6 +142,39 @@ Compose rendering, real network stacks). Note the pitfall recorded in
 `policy_control` setting) — chrome-faithful runs launch via UI taps and
 reset with `waydroid show-full-ui`.
 
+### Testing the GTK edition headlessly
+
+`scripts/gtk-e2e.sh [artifacts-dir]` drives the Linux edition end to end
+on a virtual display: a nested X session (Xephyr into the running
+desktop's `DISPLAY` when there is one to nest into, Xvfb otherwise), the
+mock Memories server, xdotool input, and screenshots plus assertions in
+the artifacts dir.  Build first (`cargo build --release`); the script
+exits non-zero on any failed step or assertion.  The manual recipe and
+the D-Bus/portal traps are in Developer.md → *Manual GUI testing of the
+desktop editions*.
+
+Xephyr-specific lore:
+
+* It nests into an existing X server, so it needs a desktop session to
+  nest into (`DISPLAY` set); on a bare console the script falls back to
+  Xvfb.
+* Xephyr runs without a window manager, so the app window lands at the
+  screen origin deterministically; the script's click coordinates assume
+  the default 520x400 window — re-measure them from a capture when the
+  layout changes.
+* The assertions are pixel comparisons (`magick compare -metric AE` on
+  crops of the captures).  `magick compare` exits non-zero when the
+  images *differ*: under the script's `set -euo pipefail` an unguarded
+  compare kills the run silently — empty log, captures up to the
+  assertion, nothing after.  Guard it with `|| true`.
+* A widget the script clicked keeps keyboard focus in later captures and
+  Adwaita draws a focus ring on it: compare a state change across
+  captures that cannot differ in focus (busy vs finished), never idle vs
+  finished for a clicked widget.
+* Exit codes are not the evidence — read the idle/busy/finished captures.
+  And read the script's own status without a pipe (`script > log 2>&1;
+  echo $?`): `script | tail` reports the tail's status, not the script's.
+
 ### Releasing
 
 1. Follow all steps listed in *Making changes safely*.
