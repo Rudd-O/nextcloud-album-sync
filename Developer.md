@@ -163,9 +163,10 @@ keystore, a self-signed key is generated once under
 APK is sideloaded, not store-distributed). APKs signed with different keys
 are not upgrade-compatible for users, so the release pipeline signs with
 one stable key: `ANDROID_UNSIGNED=1` makes the script stop after alignment
-(the Jenkins build agent uses that), and the release node materializes the
-keystore from the Jenkins secret store and runs `apksigner` itself.
-Locally, set the env vars for a stable distribution key.
+(the Jenkins build agent uses that), and that agent's signing step — the
+only step that ever sees the key — materializes the keystore from the
+Jenkins secret store and runs `apksigner` itself, on the node that has the
+SDK.  Locally, set the env vars for a stable distribution key.
 
 The Android project (`android/`):
 

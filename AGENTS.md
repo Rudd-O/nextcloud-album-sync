@@ -161,10 +161,12 @@ reset with `waydroid show-full-ui`.
    Jenkins multibranch job (CasC), which runs the `Jenkinsfile`: the
    `rust && android` agent builds the three supported editions — Linux
    (native, the GTK4 edition), Windows (cross-compiled, the egui edition)
-   and Android (universal APK, aligned but unsigned) — and master then
-   creates the draft GitHub release with the change-log notes, signs the
-   APK with the keystore from the Jenkins secret store and publishes
-   the release once all assets are uploaded (no macOS: the CI macOS
+   and Android (universal APK, aligned but unsigned) — and signs the APK
+   with the keystore from the Jenkins secret store (that signing step is
+   the only one ever seeing the key, on the node that has the Android
+   SDK); master then creates the draft GitHub release with the change-log
+   notes and publishes the release once all assets are uploaded (no
+   macOS: the CI macOS
    runners are in short supply and a release must not gate on them; Mac
    users build from source). The run is re-run safe (creates the release
    when missing, uploads with `--clobber`). The signing key lives only in

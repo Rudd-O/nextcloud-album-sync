@@ -1,22 +1,23 @@
 // https://github.com/Rudd-O/shared-jenkins-libraries
 @Library('shared-jenkins-libraries@master') _
 
-// Build and test every push on the 'rust && android' agent; on a version tag
-// (v<major>.<minor>.<micro>) additionally cut the GitHub release: the agent
-// builds the three editions (Android aligned-but-unsigned, via
-// ANDROID_UNSIGNED=1), then master creates the draft release with the
-// CHANGES.md notes, signs the APK and publishes — the draft only ever exists
-// between a successful build and the publish flip, so a failed build leaves
-// nothing behind.  The keystore secrets are materialized only inside
-// master's withCredentials step, so the build agent never sees them.  See
-// AGENTS.md -> Releasing.
+// Build, test and sign every push on the 'rust && android' agent; on a
+// version tag (v<major>.<minor>.<micro>) additionally cut the GitHub
+// release: the agent builds the three editions (Android aligned-but-
+// unsigned, via ANDROID_UNSIGNED=1) and signs the APK with the keystore
+// from the Jenkins secret store — the signing step is the only one that
+// ever sees the key, and the agent is the node that has the Android SDK,
+// so no node installs anything extra.  Master then creates the draft
+// release with the CHANGES.md notes (only after a successful build) and
+// publishes once all assets are uploaded, so a failed build leaves
+// nothing behind.  See AGENTS.md -> Releasing.
 //
 // Jenkins-side prerequisites: credentials 'github-release-token' (string;
 // repo token with contents:write), 'android-release-keystore' (secret file)
 // and 'android-release-keystore-pass' (secret text); the master node needs
-// gh, git and Android build-tools for apksigner (RPM-provisioned — the
-// pipeline installs no software anywhere); the agent node needs rust, a JDK,
-// an Android SDK with build-tools (same rule) and dnf for the rest.
+// gh and git; the agent node needs rust, a JDK and an Android SDK with
+// build-tools (preinstalled, RPM-provisioned — the pipeline installs no
+// software anywhere) plus dnf for the rest.
 pipeline {
 	agent { label 'master' }
 	options {
@@ -81,7 +82,7 @@ pipeline {
 				}
 			}
 		}
-		stage('Build and test') {
+		stage('Build, test and sign') {
 			agent { label 'rust && android' }
 			steps {
 				dir('src') {
@@ -100,7 +101,7 @@ pipeline {
 							[ -n "$d" ] && [ -d "$d/build-tools" ] && { BT="$d"; break; }
 						done
 						[ -n "$BT" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-						echo "android sdk: $BT"
+						printf '%s\n' "$BT" > .sdk-path
 						rustup target add x86_64-pc-windows-gnu 2>/dev/null \
 							|| echo "no rustup here; the windows target must be preinstalled"
 						cargo test
@@ -122,6 +123,23 @@ pipeline {
 							"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
 						file dist/*
 					'''
+					// Signing on the agent: the node that has the Android SDK,
+					// and the only step in which the keystore secrets exist.
+					withCredentials([
+						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
+						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
+					]) {
+						sh '''
+							set -eu
+							BT="$(cat .sdk-path)"
+							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
+							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
+							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
+								--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
+							"$BT/apksigner" verify "$APK"
+							rm -f "$UNSIGNED"
+						'''
+					}
 					stash includes: 'dist/*', name: 'dist'
 				}
 			}
@@ -150,35 +168,17 @@ pipeline {
 				}
 			}
 		}
-		stage('Sign and publish') {
+		stage('Publish the release') {
 			when {
 				expression { return env.RELEASE_TAG != '' }
 			}
 			steps {
 				dir('src') {
 					unstash 'dist'
-					withCredentials([
-						string(credentialsId: 'github-release-token', variable: 'GH_TOKEN'),
-						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
-						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
-					]) {
+					withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
 						sh '''
 							set -eu
 							TAG="$RELEASE_TAG"
-							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
-							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
-							[ -f "$UNSIGNED" ] || { echo "unsigned APK missing from the stash" >&2; exit 1; }
-							# apksigner from the node's Android build-tools.
-							BT="${ANDROID_HOME:-}"
-							[ -d "$BT/build-tools" ] || BT="$PWD/.android-sdk"
-							[ -d "$BT/build-tools" ] || BT="$HOME/Android/Sdk"
-							[ -d "$BT/build-tools" ] || BT=/usr/local/lib/android/sdk
-							[ -d "$BT/build-tools" ] || { echo "no Android build-tools on this node (set ANDROID_HOME)" >&2; exit 1; }
-							BT="$(ls -1d "$BT"/build-tools/* | sort -V | tail -1)"
-							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
-								--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
-							"$BT/apksigner" verify "$APK"
-							rm -f "$UNSIGNED"
 							gh release upload "$TAG" dist/* --clobber
 							gh release edit "$TAG" --draft=false
 							gh release view "$TAG" --json assets --jq '.assets[].name'
