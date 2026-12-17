@@ -188,46 +188,65 @@ pipeline {
 					}
 				}
 				stage('Build and test (parallel)') {
+					// Each cargo lane locks on node + CARGO_TARGET_DIR, spanning
+					// build AND cp: cargo's target lock drops before the cp, so
+					// this closes the window where a second job's build could
+					// overwrite the binary mid-copy.  Same lane serializes across
+					// jobs; lanes stay parallel to each other.  Android (Gradle,
+					// per-workspace dir) needs no lock.
+					//
 					// A failing branch aborts its siblings: the build fails
 					// either way, so letting them finish would only burn
 					// the agent.
 					failFast true
 					parallel {
 						stage('test') {
+							environment {
+								CARGO_TARGET_DIR = "${HOME}/.cache/rust/${PROJECT_NAME_NO_SLASHES}/test"
+							}
 							steps {
-								sh '''
-									# cargo clippy routes workspace crates
-									# through clippy-driver and everything
-									# else through RUSTC_WRAPPER, so the
-									# dependency checks land in the sccache
-									# cache like any other compilation.
-									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
-									cargo test
-									cargo clippy --all-targets
-								'''
+								lock(resource: "cargo-${env.NODE_NAME}-${env.CARGO_TARGET_DIR}") {
+									sh '''
+										# cargo clippy routes workspace crates
+										# through clippy-driver and everything
+										# else through RUSTC_WRAPPER, so the
+										# dependency checks land in the sccache
+										# cache like any other compilation.
+										cargo test
+										cargo clippy --all-targets
+									'''
+								}
 							}
 						}
 						stage('windows') {
+							environment {
+								CARGO_TARGET_DIR = "${HOME}/.cache/rust/${PROJECT_NAME_NO_SLASHES}/windows"
+							}
 							steps {
-								sh '''
-									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
-									cargo clippy --target x86_64-pc-windows-gnu --all-targets
-									cargo build --release --target x86_64-pc-windows-gnu
-									mkdir -p dist
-									cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
-										"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-								'''
+								lock(resource: "cargo-${env.NODE_NAME}-${env.CARGO_TARGET_DIR}") {
+									sh '''
+										cargo clippy --target x86_64-pc-windows-gnu --all-targets
+										cargo build --release --target x86_64-pc-windows-gnu
+										mkdir -p dist
+										cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
+											"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+									'''
+								}
 							}
 						}
 						stage('linux') {
+							environment {
+								CARGO_TARGET_DIR = "${HOME}/.cache/rust/${PROJECT_NAME_NO_SLASHES}/linux"
+							}
 							steps {
-								sh '''
-									export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
-									cargo build --release
-									mkdir -p dist
-									cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
-										"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-								'''
+								lock(resource: "cargo-${env.NODE_NAME}-${env.CARGO_TARGET_DIR}") {
+									sh '''
+										cargo build --release
+										mkdir -p dist
+										cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
+											"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+									'''
+								}
 							}
 						}
 						stage('android') {
