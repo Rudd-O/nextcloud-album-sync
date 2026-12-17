@@ -6,9 +6,13 @@
 // release.  Release-ness comes from the job's BRANCH_NAME — the
 // multibranch job for a discovered tag is named <job>/<tag> and its
 // BRANCH_NAME is the tag — never from repo state (a master build sees
-// the very same tag on its HEAD).  The agent-side stages serialize on
-// the build-${NODE_NAME} lock, so the master and tag jobs of one push
-// cannot saturate the agent together.  The agent builds the three
+// the very same tag on its HEAD).  Only the toolchain provisioning
+// serializes on the build-${NODE_NAME} lock — dnf and the SDK install
+// touch shared state nothing else arbitrates; the cargo steps are
+// concurrent-safe by construction (one CARGO_TARGET_DIR lane each,
+// sccache between them, cargo's own target locks) and Gradle manages
+// its own daemons, so the master and tag jobs of one push may overlap
+// on the agent.  The agent builds the three
 // editions (Android aligned-but-
 // unsigned, via ANDROID_UNSIGNED=1), then signs the APK with the keystore
 // from the Jenkins secret store — build+test and sign are separate stages
@@ -40,11 +44,11 @@ pipeline {
 	agent { label 'master' }
 	options {
 		skipDefaultCheckout()
-		// One agent hosts one of these builds at a time: parallel builds
-		// saturate it (dnf, the ~800 MB SDK download, two Gradle daemons,
-		// two Cargo compilations — the second build's unstash is the first
-		// step to crawl) and race on the origin push, where the build that
-		// finishes second is rejected non-fast-forward.  Queue instead.
+		// Builds of one job queue instead of running at once: two pushes to
+		// the same branch must not build concurrently (the second origin
+		// push would be rejected non-fast-forward).  Builds of different
+		// jobs (branch vs tag) may overlap on the agent — provisioning
+		// serializes on the node lock, the rest self-arbitrates.
 		disableConcurrentBuilds()
 		buildDiscarder(logRotator(numToKeepStr: '50', artifactNumToKeepStr: '1'))
 	}
@@ -127,9 +131,8 @@ pipeline {
 			// workspace and job.  Each cargo sub-stage points
 			// CARGO_TARGET_DIR at its own lane directory under
 			// ~/.cache/rust/<project>/ — separate target dirs, separate
-			// cargo locks, so the sessions never block on each other (the
-			// node lock still orders the stages; the lanes are the
-			// groundwork for running them concurrently).
+			// cargo locks, so concurrent cargo sessions (two jobs sharing
+			// the agent) never block or corrupt each other.
 			environment {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
 				RUSTC_WRAPPER = "sccache"
@@ -139,9 +142,11 @@ pipeline {
 			stages {
 				stage('Provision toolchain') {
 					steps {
-						// The agent-side stages serialize on the node lock:
-						// the master and tag jobs of one push must not run
-						// heavy steps on the agent at the same time.
+						// The one step that must not run concurrently: dnf
+						// and the SDK install touch shared state (the package
+						// DB, ~/.local/android-sdk) that no tool arbitrates.
+						// Every other agent-side step self-arbitrates and runs
+						// unlocked.
 						lock(resource: "build-${env.NODE_NAME}") {
 							unstash 'source'
 							script {
@@ -171,84 +176,70 @@ pipeline {
 				}
 				stage('Cargo test') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
-								cargo test
-							'''
-						}
+						sh '''
+							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
+							cargo test
+						'''
 					}
 				}
 				stage('Clippy') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								# The host check shares the test lane (dev-profile
-								# namespace); the windows check takes the windows
-								# lane.  cargo clippy routes workspace crates
-								# through clippy-driver and everything else through
-								# RUSTC_WRAPPER, so the dependency checks land in
-								# the sccache cache like any other compilation.
-								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
-								cargo clippy --all-targets
-								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
-								cargo clippy --target x86_64-pc-windows-gnu --all-targets
-							'''
-						}
+						sh '''
+							# The host check shares the test lane (dev-profile
+							# namespace); the windows check takes the windows
+							# lane.  cargo clippy routes workspace crates
+							# through clippy-driver and everything else through
+							# RUSTC_WRAPPER, so the dependency checks land in
+							# the sccache cache like any other compilation.
+							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/test"
+							cargo clippy --all-targets
+							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
+							cargo clippy --target x86_64-pc-windows-gnu --all-targets
+						'''
 					}
 				}
 				stage('Gradle tests') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								# AGP finds the SDK through the stage-level
-								# ANDROID_HOME (or local.properties).
-								export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-								(cd android && ./gradlew testDebugUnitTest --console=plain)
-							'''
-						}
+						sh '''
+							# AGP finds the SDK through the stage-level
+							# ANDROID_HOME (or local.properties).
+							export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+							(cd android && ./gradlew testDebugUnitTest --console=plain)
+						'''
 					}
 				}
 				stage('Build linux') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
-								cargo build --release
-								mkdir -p dist
-								cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
-									"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
-							'''
-						}
+						sh '''
+							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/linux"
+							cargo build --release
+							mkdir -p dist
+							cp "$CARGO_TARGET_DIR/release/nextcloud-album-sync" \
+								"dist/nextcloud-album-sync-${CRATE_VERSION}-linux-x86_64"
+						'''
 					}
 				}
 				stage('Build windows') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
-								cargo build --release --target x86_64-pc-windows-gnu
-								cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
-									"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
-							'''
-						}
+						sh '''
+							export CARGO_TARGET_DIR="$HOME/.cache/rust/$PROJECT_NAME_NO_SLASHES/windows"
+							cargo build --release --target x86_64-pc-windows-gnu
+							cp "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/nextcloud-album-sync.exe" \
+								"dist/nextcloud-album-sync-${CRATE_VERSION}-windows-x86_64.exe"
+						'''
 					}
 				}
 				stage('Build android (unsigned)') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh '''
-								ANDROID_UNSIGNED=1 ./scripts/build-android.sh
-							'''
-						}
+						sh '''
+							ANDROID_UNSIGNED=1 ./scripts/build-android.sh
+						'''
 					}
 				}
 				stage('Collect artifacts') {
 					steps {
-						lock(resource: "build-${env.NODE_NAME}") {
-							sh 'file dist/*'
-							stash includes: 'dist/*', name: 'dist'
-						}
+						sh 'file dist/*'
+						stash includes: 'dist/*', name: 'dist'
 					}
 				}
 			}
@@ -293,44 +284,38 @@ pipeline {
 				ANDROID_HOME = "${HOME}/.local/android-sdk"
 			}
 			steps {
-				// The node lock serializes this against the build job's
-				// agent-side stages (the sign stage may land on a different
-				// executor than the build one).
-				lock(resource: "build-${env.NODE_NAME}") {
-					// The sign stage may land on a different executor than
-					// the build one; bring the source along too, so the
-					// provisioning script and the dist layout exist wherever
-					// this runs.
-					unstash 'source'
-					unstash 'dist'
-					withCredentials([
-						file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
-						string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
-					]) {
-						sh '''
-							# Same agent-side provisioning as the build stage (the
-							# sign stage may land on a different executor).
-							./scripts/setup-android.sh
-							SDK=""
-							for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
-								[ -n "$d" ] && [ -d "$d/build-tools" ] && { SDK="$d"; break; }
-							done
-							[ -n "$SDK" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
-							# apksigner lives under build-tools/<version>/, not at
-							# the SDK root — highest version wins, the same
-							# resolution scripts/build-android.sh uses.
-							BT="$(ls -1d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
-							[ -n "$BT" ] || { echo "no build-tools under $SDK" >&2; exit 1; }
-							APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
-							UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
-							"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
-								--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
-							"$BT/apksigner" verify "$APK"
-							rm -f "$UNSIGNED"
-						'''
-					}
-					stash includes: 'dist/*', name: 'dist'
+				// The sign stage may land on a different executor than the
+				// build one; bring the source along too, so the provisioning
+				// script and the dist layout exist wherever this runs.
+				unstash 'source'
+				unstash 'dist'
+				withCredentials([
+					file(credentialsId: 'android-release-keystore', variable: 'KS_FILE'),
+					string(credentialsId: 'android-release-keystore-pass', variable: 'KS_PASS'),
+				]) {
+					sh '''
+						# Same agent-side provisioning as the build stage (the
+						# sign stage may land on a different executor).
+						./scripts/setup-android.sh
+						SDK=""
+						for d in "${ANDROID_HOME:-}" "$PWD/.android-sdk" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+							[ -n "$d" ] && [ -d "$d/build-tools" ] && { SDK="$d"; break; }
+						done
+						[ -n "$SDK" ] || { echo "no Android SDK build-tools on this agent (set ANDROID_HOME or install the SDK)" >&2; exit 1; }
+						# apksigner lives under build-tools/<version>/, not at
+						# the SDK root — highest version wins, the same
+						# resolution scripts/build-android.sh uses.
+						BT="$(ls -1d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+						[ -n "$BT" ] || { echo "no build-tools under $SDK" >&2; exit 1; }
+						APK="dist/nextcloud-album-sync-${CRATE_VERSION}-android.apk"
+						UNSIGNED="dist/nextcloud-album-sync-${CRATE_VERSION}-android-unsigned.apk"
+						"$BT/apksigner" sign --ks "$KS_FILE" --ks-pass "pass:$KS_PASS" \
+							--key-pass "pass:$KS_PASS" --out "$APK" "$UNSIGNED"
+						"$BT/apksigner" verify "$APK"
+						rm -f "$UNSIGNED"
+					'''
 				}
+				stash includes: 'dist/*', name: 'dist'
 			}
 		}
 		// The draft exists only from here on: a build that fails must not
