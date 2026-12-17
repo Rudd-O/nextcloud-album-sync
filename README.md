@@ -66,7 +66,7 @@ You need to have GTK 4 installed on your system (most Linux distros
 carry it by default) and OpenSSL.  In general any Linux distribution
 after Ubuntu 24.04 should work.  It runs under both X11 and Wayland.
 
-### Mac OS (Apple Silicon or Intel)
+### macOS (Apple Silicon or Intel)
 
 There is no prebuilt macOS binary: the CI macOS runners are in short supply
 and a release must not gate on them. Build it on your Mac instead (see

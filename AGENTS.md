@@ -158,27 +158,28 @@ reset with `waydroid show-full-ui`.
 5. Tag with a tag in the format `v<MAJOR>.<MINOR>.<MICRO>`.
    Use regular tag, not annotated one.
 6. Push `master` and the tag to the `buildserver` remote — Jenkins's
-   trigger; GitHub hears nothing from you. The Jenkins job runs the
-   `Jenkinsfile`: the `rust && android` agent builds the three supported
-   editions — Linux (native, the GTK4 edition), Windows (cross-compiled,
-   the egui edition) and Android (universal APK, aligned but unsigned) —
-   and signs the APK with the keystore from the Jenkins secret store
-   (that signing step is the only one ever seeing the key, on the node
-   that has the Android SDK). After a successful build and test, master
-   pushes the branch and — on a release build — the tag to GitHub; watch
-   origin during the run to see the commit and the tag appear. It then
-   creates the draft GitHub release with the change-log notes anchored to
-   the tag and publishes the release once all assets are uploaded (no
-   macOS: the CI macOS runners are in short supply and a release must not
-   gate on them; Mac users build from source). The run is re-run safe
+   trigger; GitHub hears nothing from you.
+7. The Jenkins job runs the `Jenkinsfile`: the `rust && android` agent
+   builds the three supported editions — Linux (native, the GTK4 edition),
+   Windows (cross-compiled, the egui edition) and Android (universal APK,
+   aligned but unsigned) — and signs the APK with the keystore from the
+   Jenkins secret store (that signing step is the only one ever seeing
+   the key, on the node that has the Android SDK).
+8. After a successful build and test, Jenkins pushes the `master` branch
+   to GitHub, and pushes the release tag.  Feel free to watch `origin`
+   during the run to see the commit and the tag appear, and the
+   Actions that run the CI on GitHub succeed, although these are not
+   the gates for release.
+9. After those pushes, Jenkins then creates the draft GitHub release
+   with the change-log notes anchored to the tag.  The `## <version>`
+   section of `CHANGES.md` becomes the release notes; the pipeline falls
+   back to a literal `Release <tag>.` line when the section is missing.
+   Jenkins publishes the release once all assets are uploaded (no macOS:
+   we have no CI runners for Mac in Jenkins — Mac users can build from
+   source).  The tag portion of the pipeline run is re-run-safe
    (creates the release when missing, uploads with `--clobber`). The
    signing key lives only in Jenkins credentials
-   (`android-release-keystore` + `android-release-keystore-pass`, see
-   `ANDROID-SIGNING-PLAN.md`); the build agent never sees it and the
-   pipeline fails loudly without it — no accidental self-signed releases.
-7. Release notes: the `## <version>` section of `CHANGES.md` becomes the
-   release notes; the pipeline falls back to a literal "Release <tag>."
-   line when the section is missing.
+   (`android-release-keystore` + `android-release-keystore-pass`).
 
 ### CHANGES.md
 
