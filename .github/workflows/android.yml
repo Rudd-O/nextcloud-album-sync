@@ -1,7 +1,8 @@
 # Android: Gradle unit tests + debug build of the pure-Kotlin app
-# (android/), so Kotlin regressions are caught before a tag triggers the
-# Release workflow. Runs only when the Android project or its build
-# scripts change. No packaging here — see release.yml.
+# (android/), so Kotlin regressions are caught before a tag triggers a
+# release. Runs only when the Android project or its build
+# scripts change. No packaging here — releases are cut by the Jenkins
+# pipeline (Jenkinsfile), not by GitHub.
 
 name: Android test and build
 

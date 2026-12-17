@@ -26,7 +26,8 @@
 # compatible for users.
 #
 # Env overrides: APP_VERSION (defaults to the Cargo.toml version),
-# OUT_DIR (defaults to dist/).
+# OUT_DIR (defaults to dist/), ANDROID_UNSIGNED=1 (align only, no signing —
+# for pipelines that sign elsewhere with the key).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -86,6 +87,20 @@ fi
 ALIGNED="$(mktemp)"
 trap 'rm -f "$ALIGNED"' EXIT
 "$BT/zipalign" -f 4 "$UNSIGNED" "$ALIGNED"
+
+# ANDROID_UNSIGNED=1 stops after alignment and writes the aligned-but-unsigned
+# APK to OUT_DIR: the Jenkins release pipeline builds there and signs on the
+# node holding the keystore credentials (master), so the agent never sees the
+# key.  Default (unset or 0) signs with ANDROID_KEYSTORE as before.
+if [ "${ANDROID_UNSIGNED:-0}" = 1 ]; then
+    OUT_DIR="${OUT_DIR:-dist}"
+    mkdir -p "$OUT_DIR"
+    UNSIGNED_OUT="$OUT_DIR/nextcloud-album-sync-${VERSION}-android-unsigned.apk"
+    rm -f "$UNSIGNED_OUT"
+    cp "$ALIGNED" "$UNSIGNED_OUT"
+    echo "built unsigned: $UNSIGNED_OUT (signing deferred, ANDROID_UNSIGNED=1)"
+    exit 0
+fi
 
 KS="${ANDROID_KEYSTORE:-$HOME/.local/share/nextcloud-album-sync/android-release.keystore}"
 KS_PASS="${ANDROID_KEYSTORE_PASS:-android}"

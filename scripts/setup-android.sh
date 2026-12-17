@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Install the Android SDK into the project-local, gitignored
-# .android-sdk/ directory — no root required. This is the toolchain
-# scripts/build-android.sh uses.
+# Install the Android SDK — by default into the project-local, gitignored
+# .android-sdk/ directory (no root required); with ANDROID_HOME set (the
+# release pipeline points it at ~/.local/android-sdk, which survives the
+# workspace clean between builds), into that persistent location instead.
+# This is the toolchain scripts/build-android.sh uses.
 #
 #   ./scripts/setup-android.sh
 #
@@ -15,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SDK="$PWD/.android-sdk"
+SDK="${ANDROID_HOME:-$PWD/.android-sdk}"
 BUILD_TOOLS="36.0.0"
 PLATFORM="android-35"
 CMDLINE_TOOLS_URL="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"

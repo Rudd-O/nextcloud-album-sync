@@ -146,7 +146,7 @@ Build the APK:
 What the script does:
 
 1. derives the version from `Cargo.toml` (the single source of truth; the
-   Release workflow checks the tag against it) and passes it to Gradle
+   release pipeline checks the tag against it) and passes it to Gradle
    (`-PappVersion` / `-PappVersionCode`),
 2. runs `android/gradlew assembleRelease` — AGP 9.0.0 with its built-in
    Kotlin, the Compose compiler plugin, Compose BOM; minSdk 24,
@@ -158,9 +158,11 @@ keystore, a self-signed key is generated once under
 `~/.local/share/nextcloud-album-sync/android-release.keystore` and reused
 (its password is the well-known debug password — it is *not* a secret; the
 APK is sideloaded, not store-distributed). APKs signed with different keys
-are not upgrade-compatible for users; for a stable distribution key, set
-the env vars (the Release workflow reads the `ANDROID_KEYSTORE_BASE64` +
-`ANDROID_KEYSTORE_PASS` repo secrets when they exist).
+are not upgrade-compatible for users, so the release pipeline signs with
+one stable key: `ANDROID_UNSIGNED=1` makes the script stop after alignment
+(the Jenkins build agent uses that), and the release node materializes the
+keystore from the Jenkins secret store and runs `apksigner` itself.
+Locally, set the env vars for a stable distribution key.
 
 The Android project (`android/`):
 

@@ -5,6 +5,17 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+The release pipeline moved from GitHub Actions to the Jenkins multibranch
+job in the `Jenkinsfile`: master creates the draft release with the
+change-log notes, the `rust && android` agent builds the editions (Android
+aligned but unsigned), and master signs the APK with the keystore from the
+Jenkins secret store and publishes once all assets are uploaded.
+`.github/workflows/release.yml` is gone; the test workflows stay.
+`scripts/build-android.sh` gained `ANDROID_UNSIGNED=1`, and
+`scripts/setup-android.sh` honours `ANDROID_HOME` — the pipeline keeps the
+SDK in `~/.local/android-sdk`, which survives the workspace clean between
+builds.
+
 New `scripts/android-e2e.sh`: an end-to-end run of the Android edition on
 a Waydroid VM — the mock Memories server is pushed into and started there,
 the debug APK is built, pushed and installed, the share link is typed and
