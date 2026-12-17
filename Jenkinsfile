@@ -168,7 +168,7 @@ pipeline {
 								funcs.dnfInstall(['gtk4-devel', 'mingw64-gcc',
 								                  'java-25-openjdk-devel', 'clippy',
 								                  'sccache',
-								                  'at-spi2-core', 'python3-gi',
+								                  'at-spi2-core', 'python3-gobject',
 								                  'xdotool', 'ImageMagick',
 								                  'xorg-x11-server-Xvfb',
 								                  'rust-std-static-x86_64-pc-windows-gnu'])

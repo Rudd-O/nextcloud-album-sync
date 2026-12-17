@@ -11,7 +11,7 @@ session: widgets by role and name, the share link set exactly and read
 back, buttons invoked, disabled state read as the SENSITIVE state.  The
 synthetic keystrokes, click coordinates and pixel comparisons that made
 the xdotool-driven run fragile are gone; the Jenkins linux lane
-provisions at-spi2-core and python3-gi for it.
+provisions at-spi2-core and python3-gobject for it.
 
 Android: the share-link field is now disabled while a sync runs and
 re-enabled when the run finishes or is cancelled — matching the folder
