@@ -18,6 +18,12 @@ Requires a C toolchain and OpenSSL development headers (for TLS):
 development packages for the Linux edition's GTK4 front-end (`gtk4-devel` /
 `libgtk-4-dev`) — gtk4-rs binds against the system GTK4 via pkg-config.
 
+Note on the folder picker: when xdg-desktop-portal is available GTK serves
+the folder dialog through it (a separate process). In minimal test
+environments synthetic input may not reach the portal-served dialog window
+(observed on the headless test machine); exercise the picker in a desktop
+session.
+
 ### Windows x64 (cross-compiled from Linux)
 
 ```sh
