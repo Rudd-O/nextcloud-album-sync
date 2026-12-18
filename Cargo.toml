@@ -1,6 +1,6 @@
 [package]
 name = "nextcloud-album-sync"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "One-way incremental sync of a Nextcloud Memories album (shared via public link) to a local folder"
 license = "GPL-3.0-or-later"

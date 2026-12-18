@@ -3,7 +3,7 @@
 Concise change log. Newest first; a few literal lines per entry.
 Updated on every release (see `AGENTS.md` → Releasing).
 
-## Unreleased
+## 0.4.0 — 2026-12-18
 
 GTK e2e: the finish trap reads the exit status before its own guard
 resets it — a failing run was exiting 0, a green lane over a red e2e.
