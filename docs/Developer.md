@@ -380,6 +380,9 @@ Traps and conventions:
 * Exit codes are not the evidence — read the idle/busy/finished captures.
   And read the script's own status without a pipe (`script > log 2>&1;
   echo $?`): `script | tail` reports the tail's status, not the script's.
+* After the finished screen the script changes the share link and the
+  counts line must be gone (`03-cleared.png`): the result describes the
+  last run for the old inputs (SPEC → Sync screen).
 
 The Jenkins linux lane runs this script on every build (inside the lane
 lock, so two jobs on one node never share the display); `NCAS_GTK_E2E_BIN`

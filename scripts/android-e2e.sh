@@ -19,10 +19,12 @@
 # the Android session describes: weston composites waydroid into one X
 # window on the desktop — kiosk shell at the settled 1024x768, so the
 # window *is* the guest surface, no header (the script starts weston when
-# it is absent) — and the session is started with `WAYLAND_DISPLAY=wayland-1
-# waydroid` — weston's default socket is wayland-1 (it numbers from 1); on
-# this image that is the command that attaches the surface, show-full-ui
-# leaves the window empty.  Taps and text go
+# it is absent, on the named socket `--socket=waydroid`) — and the session
+# is started with `WAYLAND_DISPLAY=waydroid waydroid`, or with the socket
+# a hand-started weston actually listens on (read off its cmdline; the
+# default is wayland-1 — weston numbers from 1).  On this image waydroid
+# is the command that attaches the surface; show-full-ui leaves the
+# window empty.  Taps and text go
 # through `waydroid shell input` in the window's pixel space (the space the
 # tuned coordinates were measured in).  Each run
 # wipes the app's data, so the target folder is always granted through the
@@ -226,17 +228,39 @@ fix_container_net() {
 # started here when absent, kiosk shell at the settled 1024x768 (no header,
 # the window is the guest surface) — and the session follows
 # docs/Android.md -> Starting and stopping the Android session:
-# `WAYLAND_DISPLAY=wayland-1 waydroid` attaches the surface (weston's
-# default socket is wayland-1 — it numbers from 1).
+# `WAYLAND_DISPLAY=<socket> waydroid` attaches the surface; the socket
+# comes from `waydroid status` ("Wayland display:") when waydroid knows
+# it, else off the weston's --socket= flag (the e2e's own weston carries
+# --socket=waydroid; weston's default is wayland-1, it numbers from 1).
 find_win() {
     bs "DISPLAY=:0 xwininfo -root -tree 2>/dev/null" \
         | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "Weston Compositor.*/\1/p' \
         | head -1
 }
+# The socket waydroid's session is on, in the order it is knowable:
+# `waydroid status` reports it ("Wayland display:") whenever waydroid
+# knows; else the running weston's --socket= flag; else weston's default
+# when it was started without one (wayland-1 — weston numbers from 1).
+# The e2e's own weston carries --socket=waydroid so its stack is
+# self-describing; a hand-started weston may sit on any socket, so read
+# it, don't guess.
+waydroid_socket() {
+    local s
+    s=$(bs 'waydroid status 2>/dev/null' \
+        | sed -n 's/^Wayland display:[[:space:]]*//p' | head -1 | tr -d '\r')
+    if [ -n "$s" ]; then
+        printf '%s\n' "$s"
+        return 0
+    fi
+    bs 'P=$(pgrep -x weston | head -1); [ -n "$P" ] && tr "\0" "\n" < /proc/$P/cmdline | sed -n "s/^--socket=//p"' \
+        | tr -d '\r' | head -1
+}
 if ! bs 'waydroid status' | grep -q RUNNING; then
-    bs 'pgrep -x weston >/dev/null 2>&1 || { DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 2; }' \
+    bs 'pgrep -x weston >/dev/null 2>&1 || { DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=waydroid --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 2; }' \
         > /dev/null 2>&1 || true
-    bs 'WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2' \
+    SOCK=$(waydroid_socket)
+    [ -n "$SOCK" ] || SOCK=wayland-1
+    bs "WAYLAND_DISPLAY=$SOCK XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2" \
         > /dev/null 2>&1 || true
     for _ in $(seq 1 45); do
         bs 'waydroid status' | grep -q RUNNING && break
@@ -261,13 +285,15 @@ done
 [ -n "$W" ] || { echo "no weston window on $VM" >&2; exit 1; }
 # A headless display dims (or dozes) between runs and a wake key alone does
 # not lift a dimmed one: wake by pixel, repeating until the frame carries
-# content.  Pin the brightness and the timeout first so it stays up.
+# content.  Pin the brightness and the timeout first so it stays up.  The
+# trailing BACK closes the launcher menu that the wake sequence's
+# KEYCODE_MENU opens on the home screen.
 pin_screen() {
     bs 'sudo -n waydroid shell settings put system screen_brightness_auto 0; sudo -n waydroid shell settings put system screen_brightness 255; sudo -n waydroid shell settings put system screen_off_timeout 1800000; sudo -n waydroid shell wm density 180' \
         > /dev/null 2>&1 || true
     local i sd
     for i in 1 2 3 4 5 6; do
-        bs 'sudo -n waydroid shell input keyevent 224; sudo -n waydroid shell input tap 512 400; sudo -n waydroid shell input keyevent 82' \
+        bs 'sudo -n waydroid shell input keyevent 224; sudo -n waydroid shell input tap 512 400; sudo -n waydroid shell input keyevent 82; sudo -n waydroid shell input keyevent 4' \
             > /dev/null 2>&1 || true
         sleep 2
         shot "$ART/.wake.png" || return 1
@@ -311,7 +337,7 @@ recover_pair() {
     # the VM with no weston and a stopped session this way): verify the
     # window exists and relaunch once before moving on.
     for i in 1 2; do
-        bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 3' \
+        bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=waydroid --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 3' \
             > /dev/null 2>&1 || true
         for _ in $(seq 1 10); do
             [ -n "$(find_win)" ] && break
@@ -319,7 +345,7 @@ recover_pair() {
         done
         [ -n "$(find_win)" ] && break
     done
-    bs 'WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2' \
+    bs 'WAYLAND_DISPLAY=waydroid XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2' \
         > /dev/null 2>&1 || true
     for _ in $(seq 1 45); do
         bs 'waydroid status' | grep -q RUNNING && break

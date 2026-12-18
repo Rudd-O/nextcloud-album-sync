@@ -22,8 +22,11 @@ the end of this document.
   client never runs): give it `192.168.240.2/24` by hand or the e2e does
   it — nothing reaches the VM until it has one.
 - Display chain: Xorg `:0` (Qubes GUI agent) → `weston` (its X11 backend,
-  one X window titled `Weston Compositor - screen0`) → weston's default
-  socket (`wayland-1` — weston numbers its sockets from 1) → the Waydroid
+  one X window titled `Weston Compositor - screen0`) → weston's socket —
+  the e2e starts weston with `--socket=waydroid`; `waydroid status`
+  reports the socket of an active session ("Wayland display:"), and the
+  e2e reads a hand-started weston's socket off its cmdline (weston's
+  default is wayland-1 — it numbers from 1) → the Waydroid
   surface.  Kiosk shell
   (`--shell=kiosk-shell.so`) leaves no desktop chrome: the window is
   exactly the output size and the Android surface fills it
@@ -63,13 +66,17 @@ the end of this document.
 Two processes, in this order — the compositor first, because waydroid
 renders into it:
 
-1. `weston --width=1024 --height=768 --shell=kiosk-shell.so` (detached;
-   it lives for the whole session).  This is the correct way to start
-   weston before the waydroid session: kiosk shell leaves no desktop
+1. `weston --socket=waydroid --width=1024 --height=768 --shell=kiosk-shell.so`
+   (detached; it lives for the whole session).  This is the correct way to
+   start weston before the waydroid session: kiosk shell leaves no desktop
    chrome, so the X window is exactly the output size — 1024x768, the
    settled size — and the guest surface fills it; captures need no crop.
-2. `WAYLAND_DISPLAY=wayland-1 waydroid`, detached: weston's default
-   socket is `wayland-1` (it numbers from 1), and on this image this is
+   The named socket means nothing has to guess which one to contact; a
+   weston started by hand without the flag sits on weston's default
+   (wayland-1 — it numbers from 1), and the e2e reads the socket off the
+   running weston's cmdline — or off `waydroid status`'s
+   `Wayland display:` when the session reports one.
+2. `WAYLAND_DISPLAY=waydroid waydroid`, detached: on this image this is
    the command that attaches the surface — `show-full-ui` left the
    window empty (2026-12-17). It also owns the session lifecycle: killing
    it stops the session.

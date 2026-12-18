@@ -99,9 +99,12 @@ exfil() {
 }
 FINISHED=0
 finish() {
+    # Read the status FIRST: the guard and the assignment below would
+    # otherwise reset $? before it is taken, and a failing run would
+    # exit 0 — a green lane over a red e2e.
+    local rc=${1:-$?}
     if [ "$FINISHED" = 1 ]; then return 0; fi
     FINISHED=1
-    local rc=${1:-$?}
     cleanup
     exfil "$rc"
     # The activated helpers are not on the kill list above and outlive us
@@ -336,6 +339,22 @@ done
 # stronger proof.
 drv labels | grep -q "file(s)" \
     || fail "no counts line on the finished screen"
+# The finished result describes the last run for the inputs as they were:
+# changing the share link must clear the result and the progress area
+# (session.clear_results / SyncViewModel.stale), so the counts line must
+# be gone a moment later.  Polled: the accessible tree trails the repaint
+# by a frame or two.
+drv set-url "${URL}edited" || fail "the share link could not be changed"
+cleared=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    if ! drv labels | grep -q "file(s)"; then cleared=1; break; fi
+done
+import -window root "$ART/03-cleared.png"
+if [ "$cleared" != 1 ]; then
+    drv labels > "$ART/labels-after-change.txt" 2>/dev/null || true
+    fail "the previous run's result survived a share-link change"
+fi
 if grep -q "focus-out" "$ART/app.log"; then
     echo "Gtk-WARNING focus-out in app.log (refresh loop stole focus)" >&2
     exit 1
