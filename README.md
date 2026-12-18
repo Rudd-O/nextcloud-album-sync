@@ -163,6 +163,8 @@ target-folder row:
 The **Synchronize** button stays disabled until both are set.  While the
 sync runs the inputs stay on screen, greyed out, and a **Cancel** button
 appears next to it; everything is editable again when the sync ends.
+Changing the share link or the target folder clears the previous run's
+result and progress from the screen.
 
 Before each download the app checks the target folder's free space: a
 transfer that would leave less than 1 GiB of headroom is refused with the

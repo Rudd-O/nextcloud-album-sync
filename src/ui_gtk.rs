@@ -322,7 +322,12 @@ fn build_ui(app: &Application) {
         let session = Rc::clone(&session);
         let refresh = refresh.clone();
         entry.connect_changed(move |entry| {
-            *session.borrow_mut().share_url_mut() = entry.text().to_string();
+            {
+                let mut session = session.borrow_mut();
+                *session.share_url_mut() = entry.text().to_string();
+                // The previous run's result described the old link.
+                session.clear_results();
+            }
             refresh();
         });
     }
@@ -349,6 +354,9 @@ fn build_ui(app: &Application) {
                                     Ok(fs) => session.set_target(fs),
                                     Err(e) => session.set_input_error(e),
                                 };
+                                // The previous run's result described the
+                                // old folder.
+                                session.clear_results();
                             }
                         }
                         Err(e) => session.borrow_mut().set_input_error(e.to_string()),

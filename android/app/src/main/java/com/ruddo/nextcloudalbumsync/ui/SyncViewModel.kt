@@ -76,10 +76,12 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
         val error = candidate.validate()
         if (error == null) {
             storage = candidate
-            _state.update { it.copy(folderName = candidate.describe(), folderError = null) }
+            _state.update {
+                it.copy(folderName = candidate.describe(), folderError = null).stale()
+            }
         } else {
             storage = null
-            _state.update { it.copy(folderName = null, folderError = error) }
+            _state.update { it.copy(folderName = null, folderError = error).stale() }
         }
     }
 
@@ -92,7 +94,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onShareInputChange(text: String) {
-        _state.update { it.copy(shareInput = text, linkError = null) }
+        _state.update { it.copy(shareInput = text, linkError = null).stale() }
     }
 
     /** Validates the inputs and starts a sync run. */
@@ -116,7 +118,7 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
             val err = target.validate()
             if (err != null) {
                 storage = null
-                _state.update { it.copy(folderName = null, folderError = err) }
+                _state.update { it.copy(folderName = null, folderError = err).stale() }
                 return@launch
             }
             runSync(link, target)
@@ -127,6 +129,18 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun cancel() {
         syncJob?.cancel()
     }
+
+    /** The fields describing the last finished run. They describe the last
+     *  run for the inputs at that time, so an input change clears them —
+     *  a stale result row must never outlive the configuration it came
+     *  from. */
+    private fun UiState.stale(): UiState = copy(
+        progress = null,
+        outcome = null,
+        rateBps = 0.0,
+        etaSeconds = null,
+        errors = emptyList(),
+    )
 
     private fun runSync(link: ShareLink, target: TargetStorage) {
         val progress = SyncProgress()

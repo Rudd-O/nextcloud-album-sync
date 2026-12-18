@@ -46,17 +46,21 @@ pub fn run_app(options: eframe::NativeOptions) -> eframe::Result<()> {
 
 pub struct SyncApp {
     session: Session,
+    /// The share link as of the previous frame: a change — typed or
+    /// injected through AT-SPI, where the text edit's own changed() stays
+    /// false — clears the previous run's result.
+    last_share: String,
 }
 
 impl SyncApp {
     pub fn new(shutdown: Arc<std::sync::Mutex<Option<RunningSync>>>) -> Self {
-        Self {
-            session: Session::new(shutdown),
-        }
+        let session = Session::new(shutdown);
+        Self { last_share: session.share_url().to_string(), session }
     }
 
-    /// Opens the native folder-selection dialog.
-    fn pick_target_folder(&mut self) {
+    /// Opens the native folder-selection dialog; true when a folder came
+    /// back from it (picked or rejected), false when the user cancelled.
+    fn pick_target_folder(&mut self) -> bool {
         if let Some(dir) = rfd::FileDialog::new()
             .set_title("Select target folder for synchronization")
             .pick_folder()
@@ -65,6 +69,9 @@ impl SyncApp {
                 Ok(fs) => self.session.set_target(fs),
                 Err(e) => self.session.set_input_error(e),
             }
+            true
+        } else {
+            false
         }
     }
 }
@@ -104,6 +111,13 @@ impl SyncApp {
     /// The one screen: inputs (disabled while a sync runs), the run controls
     /// and — once a sync started — the progress area and the error log.
     fn ui_screen(&mut self, ui: &mut egui::Ui) {
+        // The previous run's result described the link as it was: any
+        // change clears it, however the text got there.
+        let link = self.session.share_url().to_string();
+        if link != self.last_share {
+            self.last_share = link;
+            self.session.clear_results();
+        }
         let busy = self.session.busy();
         let started = self.session.started();
 
@@ -128,7 +142,10 @@ impl SyncApp {
         };
         ui.horizontal(|ui| {
             if ui.add_enabled(!busy, egui::Button::new(folder_label)).clicked() {
-                self.pick_target_folder();
+                if self.pick_target_folder() {
+                    // The previous run's result described the old folder.
+                    self.session.clear_results();
+                }
             }
         });
         match self.session.target_desc() {

@@ -82,6 +82,11 @@ impl Session {
         &mut self.share_url
     }
 
+    /// The share-link field's content, for change detection.
+    pub fn share_url(&self) -> &str {
+        &self.share_url
+    }
+
     /// Whether both required inputs are present — the enable gate for the
     /// Synchronize button.
     pub fn inputs_ready(&self) -> bool {
@@ -244,6 +249,20 @@ impl Session {
     /// phase: the phase only means "in flight" once a run has been started.
     pub fn busy(&self) -> bool {
         self.started && matches!(self.phase(), Phase::Listing | Phase::Downloading)
+    }
+
+    /// Drops the previous run's result and progress line: they describe the
+    /// last run for the old inputs, so changing an input must clear them.
+    /// `started` goes with them — the progress area renders only once a run
+    /// has started, and a fresh progress state starts in the Listing phase
+    /// that `busy()` would read as in-flight.  A no-op mid-run.
+    pub fn clear_results(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.progress = Arc::new(SyncProgress::new());
+        self.outcome = None;
+        self.started = false;
     }
 
     /// A consistent snapshot of the progress counters.

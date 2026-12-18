@@ -94,6 +94,11 @@ files and bytes were synced, or that the album is up to date, plus how many
 errors occurred if any.  When the run ends — finished, failed or cancelled —
 every control is enabled again, ready for the next sync.
 
+The result and progress lines describe the last run for the inputs as they
+were when it ran: changing the share link or the destination folder clears
+them, so a finished run's line never outlives the configuration it
+described.
+
 ## Synchronization (all platforms)
 
 The synchronization process is straightforward:
