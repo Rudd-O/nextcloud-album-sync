@@ -5,13 +5,27 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
-Android: the e2e's weston runs kiosk shell at the settled 1024x768 — no
-header, the window is the guest surface, captures carry no crop offset —
-on weston's default socket (`wayland-1` — it numbers from 1), so a
-hand-started weston and the e2e share it.  A weston with the wrong
-geometry gets one pair restart instead of a hard failure, the boot
-gate waits five minutes for slow boots, and the firewall-rule
-step retries — one qrexec blip no longer reads as "no rule possible".
+GTK e2e: the finish trap reads the exit status before its own guard
+resets it — a failing run was exiting 0, a green lane over a red e2e.
+
+App: changing the share link or the destination folder clears the previous
+run's result and progress line — it described the last run for the old
+inputs (on Android it lingered as a stale "Synced N file(s)" after a
+folder change).  The GTK e2e proves it: after the finished screen the link
+changes and the counts line must be gone.
+
+Android e2e: the VM stack the script owns: weston runs kiosk shell at
+the settled 1024x768 — no chrome, the window is the guest surface,
+captures carry no crop offset — on the named socket `--socket=waydroid`;
+the socket waydroid attaches to comes from `waydroid status`
+("Wayland display:") when the session reports one, else off the weston's
+cmdline (a hand-started weston without the flag sits on weston's
+default, wayland-1 — it numbers from 1).  The wake sequence ends with
+BACK, so the launcher menu KEYCODE_MENU opens no longer hangs over the
+desktop.  A weston with the wrong geometry gets one pair restart instead
+of a hard failure, the boot gate waits five minutes for slow boots, and
+the firewall-rule step retries — one qrexec blip no longer reads as
+"no rule possible".
 
 GTK e2e: the process-group reaper is fixed — it killed the `$$` of the
 shell below the D-Bus re-exec, a number that names no process group, so
@@ -26,17 +40,14 @@ e2e's captures under `qa/linux/`, the Android unit tests' JUnit XML and
 HTML report under `qa/android/` — whether it passed or failed.  The
 unsigned APK stays an intermediate (`dist-staging/`), never archived.
 
-Android: the headless e2e now runs on the Fedora/weston VM: the script
-owns the stack (weston at 1024x800 over a 1024x768 guest, then a bare
-`WAYLAND_DISPLAY=wayland-1 waydroid` — the command that attaches the
-surface on this image), drives taps and text through `waydroid shell
-input` instead of xdotool, cuts the weston header off every capture,
-pins the display against headless auto-brightness, gives the container's
-eth0 its static bridge address, inserts the firewall rule into whichever
-drop chain the template has, and recovers a frozen or dimmed stack with
-one pair restart.  Captures arrive in verified slices — the bombshell
-relay used to truncate long base64 transfers mid-stream; it is fixed, and
-the slices stay as a defence.
+Android: the headless e2e runs on the Fedora/weston VM: it drives taps
+and text through `waydroid shell input`, pins the display against
+headless auto-brightness, gives the container's eth0 its static bridge
+address, inserts the firewall rule into whichever drop chain the
+template has, and recovers a frozen or dimmed stack with one pair
+restart.  Captures arrive in verified slices — the bombshell relay used
+to truncate long base64 transfers mid-stream; it is fixed, and the
+slices stay as a defence.
 
 The GTK edition's headless e2e now drives the app through its AT-SPI
 accessible tree (`scripts/gtk-e2e-driver.py`) inside a private D-Bus
