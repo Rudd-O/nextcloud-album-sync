@@ -17,13 +17,14 @@
 #
 # The VM runs the session the way docs/Android.md -> Starting and stopping
 # the Android session describes: weston composites waydroid into one X
-# window on the desktop (the script starts weston when it is absent, at the
-# size the tuned coordinates assume), and the session is started with a
-# bare `WAYLAND_DISPLAY=wayland-1 waydroid` — on this image that is the
-# command that attaches the surface; show-full-ui leaves the window empty.
-# Taps and text go through `waydroid shell input` in the window's pixel
-# space (the space the tuned coordinates were measured in), and captures cut
-# the weston header off the X window.  Each run
+# window on the desktop — kiosk shell at the settled 1024x768, so the
+# window *is* the guest surface, no header (the script starts weston when
+# it is absent) — and the session is started with `WAYLAND_DISPLAY=wayland-1
+# waydroid` — weston's default socket is wayland-1 (it numbers from 1); on
+# this image that is the command that attaches the surface, show-full-ui
+# leaves the window empty.  Taps and text go
+# through `waydroid shell input` in the window's pixel space (the space the
+# tuned coordinates were measured in).  Each run
 # wipes the app's data, so the target folder is always granted through the
 # system picker, which the script drives (create folder → USE THIS FOLDER →
 # ALLOW); no by-hand grant is needed.  There is no network between the build
@@ -99,8 +100,9 @@ shot() {
     magick "$raw" null: > /dev/null 2>&1 || {
         echo "capture $1: not a valid PNG (raw: $(stat -c %s "$raw" 2>/dev/null || echo missing) bytes)" >&2
         exit 1; }
-    # The X window carries the weston header above the guest surface; every
-    # crop below is in guest pixels, so cut the surface out of the capture.
+    # The kiosk-shell window is exactly the guest surface (OFFY reads 0);
+    # the crop stays as a runtime-derived guard, and every crop below is
+    # in guest pixels.
     magick "$raw" -crop "${GW}x${GH}+0+${OFFY}" +repage "$1"
 }
 # magick compare prints "<AE> (normalised)", and IM7 prints AE as a decimal
@@ -221,16 +223,18 @@ fix_container_net() {
 }
 # weston is the compositor waydroid renders into: one X window on the
 # desktop, queryable and screenshot-able with X11 tools.  The run owns it —
-# started here when absent, at the size the tuned coordinates assume — and
-# the session follows docs/Android.md -> Starting and stopping the Android
-# session: a bare `WAYLAND_DISPLAY=wayland-1 waydroid` attaches the surface.
+# started here when absent, kiosk shell at the settled 1024x768 (no header,
+# the window is the guest surface) — and the session follows
+# docs/Android.md -> Starting and stopping the Android session:
+# `WAYLAND_DISPLAY=wayland-1 waydroid` attaches the surface (weston's
+# default socket is wayland-1 — it numbers from 1).
 find_win() {
     bs "DISPLAY=:0 xwininfo -root -tree 2>/dev/null" \
         | sed -n 's/^[[:space:]]*\(0x[0-9a-f]*\) "Weston Compositor.*/\1/p' \
         | head -1
 }
 if ! bs 'waydroid status' | grep -q RUNNING; then
-    bs 'pgrep -x weston >/dev/null 2>&1 || { DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=wayland-1 --width=1024 --height=800 >/tmp/ncas-weston.log 2>&1 & sleep 2; }' \
+    bs 'pgrep -x weston >/dev/null 2>&1 || { DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 2; }' \
         > /dev/null 2>&1 || true
     bs 'WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000 nohup waydroid >/tmp/ncas-waydroid-ui.log 2>&1 & sleep 2' \
         > /dev/null 2>&1 || true
@@ -242,8 +246,8 @@ fi
 bs 'waydroid status' | grep -q RUNNING || {
     echo "no Waydroid session on $VM — could not start one (docs/Android.md)" >&2; exit 1; }
 # RUNNING flips before the framework services are up; the settings and the
-# input below need them.
-for _ in $(seq 1 60); do
+# input below need them.  Boots can be slow: five minutes, not two.
+for _ in $(seq 1 150); do
     [ "$(bs 'sudo -n waydroid shell getprop sys.boot_completed' | tr -d '\r')" = "1" ] && break
     sleep 2
 done
@@ -272,10 +276,10 @@ pin_screen() {
     done
     return 1
 }
-# The geometry the tuned coordinates assume: a 1024x800 X window = the
-# weston header + a 1024x768 guest surface, at density 180 (the layout the
-# pixel oracles were measured on).  Anything else means the stack came up
-# differently — say so instead of tapping blind.
+# The geometry the tuned coordinates assume: a 1024x768 X window — kiosk
+# shell leaves no header, the guest surface fills it — at density 180 (the
+# layout the pixel oracles were measured on).  Anything else means the
+# stack came up differently; the caller recovers instead of tapping blind.
 read_geometry() {
     local win_w win_h gw gh i
     # Two remote reads, both retried: a single qrexec blip would otherwise
@@ -288,11 +292,7 @@ read_geometry() {
         [ -n "$win_w" ] && [ -n "$gw" ] && break
         sleep 1
     done
-    [ "$win_w:$win_h" = "1024:800" ] && [ "$gw:$gh" = "1024:768" ] || {
-        echo "weston window ${win_w}x${win_h} over a ${gw}x${gh} guest — the e2e" >&2
-        echo "expects a 1024x800 window over a 1024x768 guest (weston --width=1024" >&2
-        echo "--height=800); stop weston and the session and re-run." >&2
-        exit 1; }
+    [ "$win_w:$win_h" = "1024:768" ] && [ "$gw:$gh" = "1024:768" ] || return 1
     GW=$gw
     GH=$gh
     OFFY=$((win_h - gh))
@@ -311,7 +311,7 @@ recover_pair() {
     # the VM with no weston and a stopped session this way): verify the
     # window exists and relaunch once before moving on.
     for i in 1 2; do
-        bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --socket=wayland-1 --width=1024 --height=800 >/tmp/ncas-weston.log 2>&1 & sleep 3' \
+        bs 'DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/1000 nohup weston --width=1024 --height=768 --shell=kiosk-shell.so >/tmp/ncas-weston.log 2>&1 & sleep 3' \
             > /dev/null 2>&1 || true
         for _ in $(seq 1 10); do
             [ -n "$(find_win)" ] && break
@@ -325,15 +325,22 @@ recover_pair() {
         bs 'waydroid status' | grep -q RUNNING && break
         sleep 2
     done
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 150); do
         [ "$(bs 'sudo -n waydroid shell getprop sys.boot_completed' | tr -d '\r')" = "1" ] && break
         sleep 2
     done
     fix_container_net
     W=$(find_win)
-    read_geometry
 }
-read_geometry
+# A weston left over from an older setup can carry the wrong geometry (the
+# e2e used to start it at 1024x800 with a header): the run owns the stack,
+# so one pair restart heals it.  A second mismatch is a real failure — say
+# so instead of tapping blind.
+read_geometry || { recover_pair; read_geometry || {
+    echo "weston geometry wrong after a pair restart — the e2e expects a" >&2
+    echo "1024x768 window over a 1024x768 guest (weston --width=1024 --height=768" >&2
+    echo "--shell=kiosk-shell.so); stop weston and the session and re-run." >&2
+    exit 1; }; }
 # A headless display dims (or dozes) between runs and a wake key alone does
 # not lift a dimmed one: wake by pixel, repeating until the frame carries
 # content.  A display that never brightens is the frozen window above:
@@ -379,16 +386,25 @@ URL="http://$HOST:$PORT/apps/memories/a/e2e-token"
 # restart.
 rule="iifname \"waydroid0\" tcp dport $PORT accept"
 rule_in=0
-for chain in "ip qubes waydroid-input" "ip qubes input"; do
-    bs "sudo -n /usr/sbin/nft list chain $chain 2>/dev/null" \
-        | grep -q "dport $PORT" && { rule_in=1; break; }
-    bs "sudo -n /usr/sbin/nft insert rule $chain position 0 $rule" \
-        > /dev/null 2>&1 || true
-    if bs "sudo -n /usr/sbin/nft list chain $chain 2>/dev/null" \
-        | grep -q "dport $PORT"; then rule_in=1; break; fi
+# Retried like every other remote read here: one qrexec blip or a moment
+# of nft contention would otherwise read as "no rule, and none can be
+# added" — run15 died on exactly that; the same cold path (insert into a
+# rule-less chain, verify by listing) passes on a second look.  The
+# check-first order makes the retries idempotent.
+for attempt in 1 2 3; do
+    for chain in "ip qubes waydroid-input" "ip qubes input"; do
+        bs "sudo -n /usr/sbin/nft list chain $chain 2>/dev/null" \
+            | grep -q "dport $PORT" && { rule_in=1; break; }
+        bs "sudo -n /usr/sbin/nft insert rule $chain position 0 $rule" \
+            > /dev/null 2>&1 || true
+        if bs "sudo -n /usr/sbin/nft list chain $chain 2>/dev/null" \
+            | grep -q "dport $PORT"; then rule_in=1; break; fi
+    done
+    [ "$rule_in" = 1 ] && break
+    sleep 2
 done
 [ "$rule_in" = 1 ] || {
-    echo "no firewall rule for port $PORT could be added (no sudo?); the" >&2
+    echo "no firewall rule for port $PORT could be added or verified (sudo? qrexec?); the" >&2
     echo "app will not reach the mock — add it by hand (docs/Android.md)" >&2
     exit 1; }
 

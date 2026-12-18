@@ -22,12 +22,15 @@ the end of this document.
   client never runs): give it `192.168.240.2/24` by hand or the e2e does
   it — nothing reaches the VM until it has one.
 - Display chain: Xorg `:0` (Qubes GUI agent) → `weston` (its X11 backend,
-  one X window titled `Weston Compositor - screen0`) →
-  `WAYLAND_DISPLAY=wayland-1` → the Waydroid surface. The window is
-  `--width`+32 px tall: a weston header bar on top and the Android
-  surface below it (`weston --width=1024 --height=800` gives a
-  1024x768 guest). The guest display follows the surface; the density
-  the pixel oracles were measured at is 180.
+  one X window titled `Weston Compositor - screen0`) → weston's default
+  socket (`wayland-1` — weston numbers its sockets from 1) → the Waydroid
+  surface.  Kiosk shell
+  (`--shell=kiosk-shell.so`) leaves no desktop chrome: the window is
+  exactly the output size and the Android surface fills it
+  (`weston --width=1024 --height=768 --shell=kiosk-shell.so` gives a
+  1024x768 window over a 1024x768 guest — the settled size).  The guest
+  display follows the surface; the density the pixel oracles were
+  measured at is 180.
 - `user` has **passwordless sudo** on the VM (`sudo -n waydroid shell`,
   `sudo -n nft …`), and the VM has **no netvm**: no internet inside the
   VM nor inside the container.
@@ -60,11 +63,14 @@ the end of this document.
 Two processes, in this order — the compositor first, because waydroid
 renders into it:
 
-1. `weston --socket=wayland-1 --width=1024 --height=800` (detached; it
-   lives for the whole session). The 32 px weston header sits inside the
-   X window above the guest surface.
-2. `WAYLAND_DISPLAY=wayland-1 waydroid`, detached: on this image the bare
-   command is the one that attaches the surface — `show-full-ui` left the
+1. `weston --width=1024 --height=768 --shell=kiosk-shell.so` (detached;
+   it lives for the whole session).  This is the correct way to start
+   weston before the waydroid session: kiosk shell leaves no desktop
+   chrome, so the X window is exactly the output size — 1024x768, the
+   settled size — and the guest surface fills it; captures need no crop.
+2. `WAYLAND_DISPLAY=wayland-1 waydroid`, detached: weston's default
+   socket is `wayland-1` (it numbers from 1), and on this image this is
+   the command that attaches the surface — `show-full-ui` left the
    window empty (2026-12-17). It also owns the session lifecycle: killing
    it stops the session.
 
@@ -97,9 +103,8 @@ Traps observed on this VM (2026-12-17):
 3. Fetch: `bombshell-client android-app-tester base64 -w0 /tmp/shot.png |
    base64 -d > shot.png`, or use the one-liner above.
 
-The capture is the X window (header bar + guest surface): cut the surface
-out with `magick shot.png -crop 1024x768+0+32 +repage guest.png` — the
-guest starts 32 px down. The bombshell-client before 2026-12-17 **truncated
+The capture is the X window — with kiosk shell that is exactly the guest
+surface, no crop needed. The bombshell-client before 2026-12-17 **truncated
 long base64 transfers mid-stream** (seen at 24 KiB and 48 KiB of payload);
 the current one checksums clean. The e2e still fetches captures in verified
 slices (`dd bs=1 skip=… count=…` over the base64, each slice its own
@@ -113,8 +118,8 @@ host keymap are not in the path:
 
 - **Tap**: `sudo -n waydroid shell input tap X Y` — window pixels, the
   space the e2e's coordinates were measured in (the guest display is
-  1024x768 at density 180, so window px and tap px coincide once the
-  32 px header is cut off captures).
+  1024x768 at density 180 and the kiosk-shell window is exactly that, so
+  window px and tap px coincide).
 - **Type**: tap the field first (focus), then
   `sudo -n waydroid shell input text '<text>'`; the soft keyboard opens
   and the text lands in the focused field — no host keymap, no IME dance.

@@ -5,6 +5,14 @@ Updated on every release (see `AGENTS.md` → Releasing).
 
 ## Unreleased
 
+Android: the e2e's weston runs kiosk shell at the settled 1024x768 — no
+header, the window is the guest surface, captures carry no crop offset —
+on weston's default socket (`wayland-1` — it numbers from 1), so a
+hand-started weston and the e2e share it.  A weston with the wrong
+geometry gets one pair restart instead of a hard failure, the boot
+gate waits five minutes for slow boots, and the firewall-rule
+step retries — one qrexec blip no longer reads as "no rule possible".
+
 GTK e2e: the process-group reaper is fixed — it killed the `$$` of the
 shell below the D-Bus re-exec, a number that names no process group, so
 the activated helpers could outlive the run.  The setsid leader now
